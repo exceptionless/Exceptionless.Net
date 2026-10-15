@@ -34,6 +34,10 @@
     <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.6.3" />
   </ItemGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net462'" Label="Build">
+    <DefineConstants>$(DefineConstants);NET45</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(TargetFramework)' == 'net462'" Label="Framework References">
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.Configuration" />

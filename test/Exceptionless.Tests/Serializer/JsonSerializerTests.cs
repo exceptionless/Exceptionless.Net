@@ -648,6 +648,135 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
+        public void Serialize_BinaryValue_PreservesBase64Representation() {
+            // Arrange
+            var data = new DataDictionary { ["payload"] = new byte[] { 1, 2, 3 } };
+
+            // Act
+            string json = GetSerializer().Serialize(data);
+
+            // Assert
+            Assert.Equal("{\"payload\":\"AQID\"}", json);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Serialize_GenericDictionary_PreservesObjectShapeAndExclusions(int dictionaryKind) {
+            // Arrange
+            var values = new Dictionary<string, object> {
+                ["MyPayload"] = new User { FirstName = "Visible", PasswordHash = "synthetic-secret" }
+            };
+            object data = dictionaryKind switch {
+                0 => new ReadOnlyDictionary<string, object>(values),
+                1 => new Exceptionless.Models.Collections.ObservableDictionary<string, object>(values),
+                _ => System.Text.Json.Nodes.JsonNode.Parse("""{"MyPayload":{"first_name":"Visible","password_hash":"synthetic-secret"}}""")
+            };
+
+            // Act
+            string json = GetSerializer().Serialize(data, new[] { "Password*" });
+
+            // Assert
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            Assert.Equal(System.Text.Json.JsonValueKind.Object, document.RootElement.ValueKind);
+            Assert.Contains("Visible", json);
+            Assert.Contains("MyPayload", json);
+            Assert.DoesNotContain("synthetic-secret", json);
+        }
+
+        [Fact]
+        public void Serialize_ArrayWithExclusions_ExcludesNestedProperties() {
+            // Arrange
+            var users = new[] { new User { FirstName = "Visible", PasswordHash = "synthetic-secret" } };
+
+            // Act
+            string json = GetSerializer().Serialize(users, new[] { "Password*" });
+
+            // Assert
+            Assert.Contains("Visible", json);
+            Assert.DoesNotContain("synthetic-secret", json);
+            Assert.DoesNotContain("password_hash", json);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Serialize_DataDictionaryWithExclusions_ExcludesStructuredValues(bool roundTrip) {
+            // Arrange
+            var serializer = GetSerializer();
+            var data = new DataDictionary {
+                ["payload"] = new User { FirstName = "Visible", PasswordHash = "synthetic-secret" }
+            };
+
+            if (roundTrip)
+                data = (DataDictionary)serializer.Deserialize(serializer.Serialize(data), typeof(DataDictionary));
+
+            // Act
+            string json = serializer.Serialize(data, new[] { "Password*" });
+
+            // Assert
+            Assert.Contains("Visible", json);
+            Assert.DoesNotContain("synthetic-secret", json);
+            Assert.DoesNotContain("password_hash", json);
+        }
+
+        [Fact]
+        public void Serialize_ArrayWithDepthLimit_TruncatesNestedObjects() {
+            // Arrange
+            var values = new[] {
+                new NestedModel { Message = "Visible", Nested = new NestedModel { Message = "too deep" } }
+            };
+
+            // Act
+            string json = GetSerializer().Serialize(values, maxDepth: 2);
+
+            // Assert
+            Assert.Contains("Visible", json);
+            Assert.DoesNotContain("too deep", json);
+        }
+
+        [Fact]
+        public void Serialize_ThrowingEnumerable_DoesNotRetryWithoutExclusions() {
+            // Arrange
+            var serializer = GetSerializer();
+            var values = new ThrowOnceEnumerable();
+
+            // Act
+            string json = serializer.Serialize(values, new[] { "Password*" });
+
+            // Assert
+            Assert.Null(json);
+        }
+
+        [Fact]
+        public void Serialize_ThrowingGetter_RespectsContinueOnSerializationError() {
+            // Arrange
+            var serializer = GetSerializer();
+            var model = new ThrowingProperty();
+
+            // Act & Assert
+            Assert.ThrowsAny<Exception>(() => serializer.Serialize(model, continueOnSerializationError: false));
+        }
+
+        private sealed class ThrowOnceEnumerable : System.Collections.IEnumerable {
+            private bool _hasThrown;
+
+            public System.Collections.IEnumerator GetEnumerator() {
+                if (!_hasThrown) {
+                    _hasThrown = true;
+                    throw new InvalidOperationException("Synthetic enumeration failure.");
+                }
+
+                return new[] { new User { PasswordHash = "synthetic-secret" } }.GetEnumerator();
+            }
+        }
+
+        private sealed class ThrowingProperty {
+            public string Failure => throw new InvalidOperationException("Synthetic getter failure.");
+        }
+
+        [Fact]
         public void Deserialize_Event_ShouldDeserializeReferenceIds() {
             // Arrange
             var serializer = GetSerializer();

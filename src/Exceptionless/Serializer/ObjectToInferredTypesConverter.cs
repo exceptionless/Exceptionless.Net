@@ -48,16 +48,20 @@ namespace Exceptionless.Serializer {
         private static object ReadNumber(ref Utf8JsonReader reader) {
             if (reader.TryGetInt32(out int i))
                 return i;
+
             if (reader.TryGetInt64(out long l))
                 return l;
+
             if (reader.TryGetDecimal(out decimal d))
                 return d;
+
             return reader.GetDouble();
         }
 
         private static object ReadString(ref Utf8JsonReader reader) {
             if (reader.TryGetDateTimeOffset(out DateTimeOffset dto))
                 return dto;
+
             return reader.GetString();
         }
 

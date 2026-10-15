@@ -21,6 +21,7 @@ namespace Exceptionless.Serializer {
                 case JsonTokenType.Number:
                     if (reader.TryGetInt64(out long l))
                         return l;
+
                     return reader.GetDouble();
                 case JsonTokenType.True:
                     return true;
