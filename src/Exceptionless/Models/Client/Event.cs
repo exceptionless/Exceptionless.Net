@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 
 namespace Exceptionless.Models {
-    [Json.JsonObject(NamingStrategyType = typeof(Json.Serialization.SnakeCaseNamingStrategy))]
+
     public class Event : IData {
         public Event() {
             Tags = new TagSet();
@@ -66,10 +66,13 @@ namespace Exceptionless.Models {
         public override bool Equals(object obj) {
             if (ReferenceEquals(null, obj))
                 return false;
+
             if (ReferenceEquals(this, obj))
                 return true;
+
             if (obj.GetType() != this.GetType())
                 return false;
+
             return Equals((Event)obj);
         }
 

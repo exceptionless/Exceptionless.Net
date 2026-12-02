@@ -1,5 +1,5 @@
 ﻿namespace Exceptionless.Models.Data {
-    [Json.JsonObject(NamingStrategyType = typeof(Json.Serialization.SnakeCaseNamingStrategy))]
+
     public class StackFrame : Method {
         public string FileName { get; set; }
         public int LineNumber { get; set; }
@@ -12,10 +12,13 @@
         public override bool Equals(object obj) {
             if (ReferenceEquals(null, obj))
                 return false;
+
             if (ReferenceEquals(this, obj))
                 return true;
+
             if (obj.GetType() != this.GetType())
                 return false;
+
             return Equals((StackFrame)obj);
         }
 
