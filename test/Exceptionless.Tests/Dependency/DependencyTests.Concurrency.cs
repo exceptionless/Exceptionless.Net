@@ -245,17 +245,20 @@ namespace Exceptionless.Tests.Dependency {
         }
 
         [Fact]
-        public async Task Dispose_WhileFactoryConsumerProviderResolutionIsActive_WaitsForResolution() {
+        public async Task Dispose_WhileFactoryConsumerProviderResolutionIsActive_AllowsNestedResolution() {
             // Arrange
             var service = new CountingDisposable();
+            var dependency = new ServiceC();
             var services = new ServiceCollection();
             services.AddSingleton(provider => new ServiceProviderConsumer(provider));
+            services.AddSingleton(dependency);
             using var entered = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-            services.AddSingleton<ICountingDisposable>(_ => {
+            services.AddSingleton<ICountingDisposable>(provider => {
                 entered.Set();
                 release.Wait(TimeSpan.FromSeconds(5), cancellationToken);
+                Assert.Same(dependency, provider.GetRequiredService<ServiceC>());
                 return service;
             });
             var resolver = new DefaultDependencyResolver(services);

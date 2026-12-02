@@ -285,7 +285,7 @@ namespace Exceptionless.Dependency {
             ResolutionFrame previous = _activeResolution.Value;
             var current = new ResolutionFrame(previous);
             lock (_lock) {
-                ThrowIfDisposed();
+                ThrowIfDisposed(allowActiveResolution: true);
                 provider = GetProvider();
                 _activeResolutions++;
             }
@@ -298,7 +298,7 @@ namespace Exceptionless.Dependency {
             ResolutionFrame previous = _activeResolution.Value;
             var current = new ResolutionFrame(previous);
             lock (_lock) {
-                ThrowIfDisposed();
+                ThrowIfDisposed(allowActiveResolution: true);
                 _activeResolutions++;
             }
 
@@ -363,8 +363,8 @@ namespace Exceptionless.Dependency {
             _provider = null;
         }
 
-        private void ThrowIfDisposed() {
-            if (_disposeStarted)
+        private void ThrowIfDisposed(bool allowActiveResolution = false) {
+            if (_disposeStarted && (!allowActiveResolution || !IsResolving()))
                 throw new ObjectDisposedException(nameof(DefaultDependencyResolver));
         }
 
