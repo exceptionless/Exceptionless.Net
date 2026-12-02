@@ -1,13 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
+using Exceptionless.Serializer;
 using MessagePack;
 using MessagePack.Formatters;
 
 namespace Exceptionless.MessagePack {
     internal class DataDictionaryFormatter : IMessagePackFormatter<DataDictionary?> {
-        private const string RawJsonPrefix = "\u001Eexceptionless:raw-json:";
+        private const string LegacyRawJsonPrefix = "\u001Eexceptionless:raw-json:";
 
         public void Serialize(ref MessagePackWriter writer, DataDictionary? value, MessagePackSerializerOptions options) {
             if (value == null) {
@@ -61,13 +63,17 @@ namespace Exceptionless.MessagePack {
                         writer.Write((string)item.Value);
                         break;
                     default:
-                        if (value.IsRawJson(item.Key) && item.Value is string rawJson) {
-                            writer.Write(RawJsonPrefix + rawJson);
-                        } else {
-                            options.Resolver.GetFormatter<object>()
-                                .Serialize(ref writer, item.Value, options);
+                        object serializedValue = item.Value;
+                        if (item.Value is string text) {
+                            if (value.IsRawJson(item.Key, text))
+                                serializedValue = ParseRawJson(text);
+                            // Escape a literal marker so it cannot be read as structured data.
+                            else if (text.StartsWith(LegacyRawJsonPrefix, StringComparison.Ordinal))
+                                serializedValue = LegacyRawJsonPrefix + text;
                         }
 
+                        options.Resolver.GetFormatter<object>()
+                            .Serialize(ref writer, serializedValue, options);
                         break;
                 }
             }
@@ -146,16 +152,47 @@ namespace Exceptionless.MessagePack {
 #endif
                     default: {
                             var value = options.Resolver.GetFormatter<object>().Deserialize(ref reader, options);
-                            if (value is string rawJson && rawJson.StartsWith(RawJsonPrefix, StringComparison.Ordinal))
-                                dic.SetRawJson(key, rawJson.Substring(RawJsonPrefix.Length));
-                            else
-                                dic.Add(key, value);
+                            AddStoredValue(dic, key, value);
                             break;
                         }
                 }
             }
             
             return dic;
+        }
+
+        private static void AddStoredValue(DataDictionary dictionary, string key, object value) {
+            if (value is string text && text.StartsWith(LegacyRawJsonPrefix, StringComparison.Ordinal)) {
+                string payload = text.Substring(LegacyRawJsonPrefix.Length);
+                if (payload.StartsWith(LegacyRawJsonPrefix, StringComparison.Ordinal)) {
+                    dictionary.Add(key, payload);
+                    return;
+                }
+
+                if (IsStructuredLegacyJson(payload)) {
+                    dictionary.SetRawJson(key, payload);
+                    return;
+                }
+            }
+
+            dictionary.Add(key, value);
+        }
+
+        private static bool IsStructuredLegacyJson(string payload) {
+            if (payload.Length == 0 || (payload[0] != '{' && payload[0] != '['))
+                return false;
+
+            try {
+                using var document = JsonDocument.Parse(payload);
+                return true;
+            } catch (JsonException) {
+                return false;
+            }
+        }
+
+        private static object ParseRawJson(string rawJson) {
+            using var document = JsonDocument.Parse(rawJson);
+            return JsonElementValueConverter.Convert(document.RootElement, parseDates: false);
         }
     }
 }

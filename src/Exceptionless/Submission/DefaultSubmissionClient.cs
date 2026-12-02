@@ -175,13 +175,11 @@ namespace Exceptionless.Submission {
             var certData = new CertificateData(sender, certificate, chain, sslPolicyErrors);
             return callback(certData);
         }
-
 #else
         private static bool Validate(HttpRequestMessage httpRequestMessage, X509Certificate2 certificate, X509Chain chain, SslPolicyErrors sslPolicyErrors, Func<CertificateData, bool> callback) {
             var certData = new CertificateData(httpRequestMessage, certificate, chain, sslPolicyErrors);
             return callback(certData);
         }
-
 #endif
 
         private async Task<string> GetResponseMessageAsync(HttpResponseMessage response) {
@@ -191,7 +189,6 @@ namespace Exceptionless.Submission {
             int statusCode = (int)response.StatusCode;
             if (statusCode == 401)
                 return "401 Unauthorized.";
-
             if (statusCode == 404)
                 return "404 Page not found.";
 
