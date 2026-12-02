@@ -193,6 +193,32 @@ namespace Exceptionless.MessagePack.Tests {
         }
 
         [Fact]
+        public void Serialize_WithStructuredExtendedData_PreservesTypedGetters() {
+            // Arrange
+            using var client = new ExceptionlessClient(new ExceptionlessConfiguration(Resolver));
+            var original = new Event { Type = Event.KnownTypes.Log };
+            var payload = new TypedPayload { Count = 7 };
+            original.AddObject(payload, "payload", client: client);
+            original.AddObject(new[] { payload }, "payloads", client: client);
+            var storageSerializer = Resolver.GetStorageSerializer();
+            var jsonSerializer = Resolver.GetJsonSerializer();
+            using var stream = new MemoryStream();
+
+            // Act
+            storageSerializer.Serialize(original, stream);
+            stream.Position = 0;
+            var restored = storageSerializer.Deserialize<Event>(stream);
+            var item = restored.GetDataValue<TypedPayload>("payload", jsonSerializer);
+            var items = restored.GetDataValue<TypedPayload[]>("payloads", jsonSerializer);
+
+            // Assert
+            Assert.NotNull(item);
+            Assert.Equal(7, item.Count);
+            Assert.NotNull(items);
+            Assert.Equal(7, Assert.Single(items).Count);
+        }
+
+        [Fact]
         public void Serialize_WithCaseDistinctNestedRawJsonKeys_PreservesBothKeys() {
             // Arrange
             const string json = /* lang=json */ "{\"type\":\"log\",\"data\":{\"payload\":{\"A\":1,\"a\":2}}}";
@@ -238,6 +264,10 @@ namespace Exceptionless.MessagePack.Tests {
             Assert.Equal("kept", payload.GetProperty("visible").GetString());
             Assert.False(payload.TryGetProperty("secret", out _));
             Assert.False(payload.TryGetProperty("nested", out _));
+        }
+
+        public sealed class TypedPayload {
+            public int Count { get; set; }
         }
     }
 }
