@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Exceptionless.Models;
+using Exceptionless.Models.Data;
 using Exceptionless.Serializer;
 using Xunit;
 
@@ -34,6 +35,36 @@ namespace Exceptionless.Tests.Serializer {
 
             // Assert
             Assert.Equal("{\"values\":\"converted-property-collection\"}", json);
+        }
+
+        [Fact]
+        public void Serialize_WithPostDataConverter_AppliesNestedExclusionsAndDepth() {
+            // Arrange
+            var request = new RequestInfo {
+                PostData = new { Visible = "kept", Password = "synthetic-secret", Nested = new { TooDeep = true } }
+            };
+
+            // Act
+            string json = GetSerializer().Serialize(request, new[] { "Password" }, maxDepth: 2);
+            using var document = JsonDocument.Parse(json);
+            JsonElement payload = document.RootElement.GetProperty("post_data");
+
+            // Assert
+            Assert.Equal("kept", payload.GetProperty("visible").GetString());
+            Assert.False(payload.TryGetProperty("password", out _));
+            Assert.False(payload.TryGetProperty("nested", out _));
+        }
+
+        [Fact]
+        public void Serialize_WithTypeLevelObjectConverter_AppliesNestedExclusionsAndDepth() {
+            // Arrange
+            var model = new ConvertedPayload();
+
+            // Act
+            string json = GetSerializer().Serialize(model, new[] { "password" }, maxDepth: 1);
+
+            // Assert
+            Assert.Equal("{\"visible\":\"kept\"}", json);
         }
 
         [Fact]
@@ -243,6 +274,16 @@ namespace Exceptionless.Tests.Serializer {
     public sealed class ConvertedIntListConverter : JsonConverter<List<int>> {
         public override List<int> Read(ref Utf8JsonReader reader, System.Type typeToConvert, JsonSerializerOptions options) => throw new System.NotSupportedException();
         public override void Write(Utf8JsonWriter writer, List<int> value, JsonSerializerOptions options) => writer.WriteStringValue("converted-property-collection");
+    }
+
+    [JsonConverter(typeof(ConvertedPayloadConverter))]
+    public sealed class ConvertedPayload { }
+
+    public sealed class ConvertedPayloadConverter : JsonConverter<ConvertedPayload> {
+        public override ConvertedPayload Read(ref Utf8JsonReader reader, System.Type typeToConvert, JsonSerializerOptions options) => throw new System.NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, ConvertedPayload value, JsonSerializerOptions options) =>
+            writer.WriteRawValue("{\"visible\":\"kept\",\"password\":\"synthetic-secret\",\"nested\":[{\"too_deep\":true}]}");
     }
 
     public sealed class JsonDomContainer {

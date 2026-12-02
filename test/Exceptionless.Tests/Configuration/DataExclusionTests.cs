@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Exceptionless.Extensions;
 using Exceptionless.Models;
+using Exceptionless.Models.Data;
 using Xunit;
 
 namespace Exceptionless.Tests.Configuration {
@@ -24,6 +26,25 @@ namespace Exceptionless.Tests.Configuration {
             var ev = new Event();
             ev.SetProperty("Credit Card Number", "test", excludedPropertyNames: new [] { "Credit Card Number" });
             Assert.Empty(ev.Data);
+        }
+
+        [Fact]
+        public void EventBuilder_AppliesOwningClientExclusionsToRequestData() {
+            // Arrange
+            using var client = new ExceptionlessClient(configuration => configuration.AddDataExclusions("Password"));
+            var builder = client.CreateLog("synthetic event");
+            var request = new RequestInfo { PostData = new { Visible = "kept", Password = "synthetic-secret" } };
+
+            // Act
+            builder.SetProperty("set-request", request).AddObject(request, "added-request");
+
+            // Assert
+            foreach (string key in new[] { "set-request", "added-request" }) {
+                using var document = JsonDocument.Parse(Assert.IsType<string>(builder.Target.Data[key]));
+                var postData = document.RootElement.GetProperty("post_data");
+                Assert.Equal("kept", postData.GetProperty("visible").GetString());
+                Assert.False(postData.TryGetProperty("password", out _));
+            }
         }
         
         [Fact]

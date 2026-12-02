@@ -62,12 +62,8 @@ namespace Exceptionless.Serializer {
                     return false;
 
                 JsonTypeInfo primitiveTypeInfo = GetTypeInfo(type);
-                if (type.IsEnum) {
-                    JsonElement element = JsonSerializer.SerializeToElement(value, primitiveTypeInfo);
-                    WritePropertyName(writer, propertyName);
-                    element.WriteTo(writer);
-                    return true;
-                }
+                if (type.IsEnum || primitiveTypeInfo.Converter.GetType().Assembly != typeof(JsonSerializer).Assembly)
+                    return TryWriteSerializedJson(writer, propertyName, value, primitiveTypeInfo, currentDepth);
 
                 WritePropertyName(writer, propertyName);
                 JsonSerializer.Serialize(writer, value, primitiveTypeInfo);
@@ -86,12 +82,8 @@ namespace Exceptionless.Serializer {
             Type polymorphicContractType = declaredContractType ?? depthType;
             JsonTypeInfo typeInfo = ResolveContractTypeInfo(polymorphicContractType, type, out string typeDiscriminatorPropertyName, out object typeDiscriminator);
 
-            if (typeInfo.Kind == JsonTypeInfoKind.None) {
-                if (IsJsonDomType(typeInfo.Type))
-                    return TryWriteSerializedJson(writer, propertyName, value, typeInfo, currentDepth);
-
-                return TryWriteSerializedValue(writer, propertyName, value, typeInfo);
-            }
+            if (typeInfo.Kind == JsonTypeInfoKind.None)
+                return TryWriteSerializedJson(writer, propertyName, value, typeInfo, currentDepth);
 
             if (typeInfo.Kind == JsonTypeInfoKind.Dictionary) {
                 if (CanWriteDictionaryEntriesDirectly(typeInfo, value))
@@ -138,27 +130,10 @@ namespace Exceptionless.Serializer {
             }
         }
 
-        private bool TryWriteSerializedValue(Utf8JsonWriter writer, string propertyName, object value, JsonTypeInfo typeInfo) {
-            // Converter-backed values are serialized before the parent property name is
-            // written, so a converter failure cannot leave invalid partial JSON behind.
-            JsonElement element = JsonSerializer.SerializeToElement(value, typeInfo);
-            WritePropertyName(writer, propertyName);
-            element.WriteTo(writer);
-            return true;
-        }
-
         private bool TryWriteSerializedJson(Utf8JsonWriter writer, string propertyName, object value, JsonTypeInfo typeInfo, int currentDepth) {
+            // Preflight the converter before writing the property name, then filter its output.
             JsonElement element = JsonSerializer.SerializeToElement(value, typeInfo);
             return TryWriteJsonElement(writer, propertyName, element, currentDepth);
-        }
-
-        private static bool IsJsonDomType(Type type) {
-            return type == typeof(JsonElement)
-                || type == typeof(JsonDocument)
-                || type == typeof(JsonNode)
-                || type == typeof(JsonObject)
-                || type == typeof(JsonArray)
-                || type == typeof(JsonValue);
         }
 
         private bool CanWriteDictionaryEntriesDirectly(JsonTypeInfo typeInfo, object value) {
@@ -393,10 +368,7 @@ namespace Exceptionless.Serializer {
                 if (property.CustomConverter != null)
                     options.Converters.Insert(0, property.CustomConverter);
 
-                JsonElement element = JsonSerializer.SerializeToElement(value, options.GetTypeInfo(property.PropertyType));
-                writer.WritePropertyName(property.Name);
-                element.WriteTo(writer);
-                return true;
+                return TryWriteSerializedJson(writer, property.Name, value, options.GetTypeInfo(property.PropertyType), currentDepth);
             } catch (Exception) when (_continueOnSerializationError) {
                 return false;
             }
