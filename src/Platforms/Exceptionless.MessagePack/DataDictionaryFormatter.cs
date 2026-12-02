@@ -3,13 +3,12 @@ using System.Collections.Generic;
 using System.Text.Json;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
-using Exceptionless.Serializer;
 using MessagePack;
 using MessagePack.Formatters;
 
 namespace Exceptionless.MessagePack {
     internal class DataDictionaryFormatter : IMessagePackFormatter<DataDictionary?> {
-        private const string LegacyRawJsonPrefix = "\u001Eexceptionless:raw-json:";
+        private const string RawJsonPrefix = "\u001Eexceptionless:raw-json:";
 
         public void Serialize(ref MessagePackWriter writer, DataDictionary? value, MessagePackSerializerOptions options) {
             if (value == null) {
@@ -63,17 +62,14 @@ namespace Exceptionless.MessagePack {
                         writer.Write((string)item.Value);
                         break;
                     default:
-                        object serializedValue = item.Value;
-                        if (item.Value is string text) {
-                            if (value.IsRawJson(item.Key, text))
-                                serializedValue = ParseRawJson(text);
-                            // Escape a literal marker so it cannot be read as structured data.
-                            else if (text.StartsWith(LegacyRawJsonPrefix, StringComparison.Ordinal))
-                                serializedValue = LegacyRawJsonPrefix + text;
+                        // Keep structured JSON intact and escape a literal marker.
+                        if (item.Value is string text && (value.IsRawJson(item.Key, text) || text.StartsWith(RawJsonPrefix, StringComparison.Ordinal))) {
+                            writer.Write(RawJsonPrefix + text);
+                            break;
                         }
 
                         options.Resolver.GetFormatter<object>()
-                            .Serialize(ref writer, serializedValue, options);
+                            .Serialize(ref writer, item.Value, options);
                         break;
                 }
             }
@@ -162,14 +158,14 @@ namespace Exceptionless.MessagePack {
         }
 
         private static void AddStoredValue(DataDictionary dictionary, string key, object value) {
-            if (value is string text && text.StartsWith(LegacyRawJsonPrefix, StringComparison.Ordinal)) {
-                string payload = text.Substring(LegacyRawJsonPrefix.Length);
-                if (payload.StartsWith(LegacyRawJsonPrefix, StringComparison.Ordinal)) {
+            if (value is string text && text.StartsWith(RawJsonPrefix, StringComparison.Ordinal)) {
+                string payload = text.Substring(RawJsonPrefix.Length);
+                if (payload.StartsWith(RawJsonPrefix, StringComparison.Ordinal)) {
                     dictionary.Add(key, payload);
                     return;
                 }
 
-                if (IsStructuredLegacyJson(payload)) {
+                if (IsStructuredJson(payload)) {
                     dictionary.SetRawJson(key, payload);
                     return;
                 }
@@ -178,7 +174,7 @@ namespace Exceptionless.MessagePack {
             dictionary.Add(key, value);
         }
 
-        private static bool IsStructuredLegacyJson(string payload) {
+        private static bool IsStructuredJson(string payload) {
             if (payload.Length == 0 || (payload[0] != '{' && payload[0] != '['))
                 return false;
 
@@ -188,11 +184,6 @@ namespace Exceptionless.MessagePack {
             } catch (JsonException) {
                 return false;
             }
-        }
-
-        private static object ParseRawJson(string rawJson) {
-            using var document = JsonDocument.Parse(rawJson);
-            return JsonElementValueConverter.Convert(document.RootElement, parseDates: false);
         }
     }
 }

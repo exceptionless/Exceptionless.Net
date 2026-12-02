@@ -167,7 +167,7 @@ namespace Exceptionless.MessagePack.Tests {
             // Arrange
             const string json = "{\"type\":\"log\",\"data\":{\"payload\":{"
                 + "\"timestamp\":\"2026-07-25T12:34:56.0000000+00:00\","
-                + "\"count\":42,\"enabled\":true,\"items\":[1,null,\"value\"]}}}";
+                + "\"count\":42,\"amount\":1.25,\"enabled\":true,\"items\":[1,null,\"value\"]}}}";
             var jsonSerializer = Resolver.GetJsonSerializer();
             var original = (Event)jsonSerializer.Deserialize(json, typeof(Event));
             object originalPayload = original.Data["payload"];
@@ -188,18 +188,27 @@ namespace Exceptionless.MessagePack.Tests {
             Assert.Equal(JsonValueKind.Object, payload.ValueKind);
             Assert.Equal("2026-07-25T12:34:56.0000000+00:00", payload.GetProperty("timestamp").GetString());
             Assert.Equal(42, payload.GetProperty("count").GetInt32());
+            Assert.Equal(1.25m, payload.GetProperty("amount").GetDecimal());
             Assert.True(payload.GetProperty("enabled").GetBoolean());
             Assert.Equal(JsonValueKind.Null, payload.GetProperty("items")[1].ValueKind);
         }
 
-        [Fact]
-        public void Serialize_WithStructuredExtendedData_PreservesTypedGetters() {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Serialize_WithStructuredExtendedData_PreservesTypedGetters(bool useNativeCollections) {
             // Arrange
             using var client = new ExceptionlessClient(new ExceptionlessConfiguration(Resolver));
             var original = new Event { Type = Event.KnownTypes.Log };
             var payload = new TypedPayload { Count = 7 };
-            original.AddObject(payload, "payload", client: client);
-            original.AddObject(new[] { payload }, "payloads", client: client);
+            if (useNativeCollections) {
+                var map = new Dictionary<string, object> { ["count"] = 7 };
+                original.Data["payload"] = map;
+                original.Data["payloads"] = new[] { map };
+            } else {
+                original.AddObject(payload, "payload", client: client);
+                original.AddObject(new[] { payload }, "payloads", client: client);
+            }
             var storageSerializer = Resolver.GetStorageSerializer();
             var jsonSerializer = Resolver.GetJsonSerializer();
             using var stream = new MemoryStream();

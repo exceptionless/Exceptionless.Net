@@ -2,7 +2,7 @@
 
 ## Pull request stack
 
-PR #368 follows the serializer migration in PR #359. The rebase preserves queued MessagePack data from the serializer-only build and keeps the new writer on native MessagePack maps and arrays. The stack contains no SDK release version change.
+PR #368 follows the serializer migration in PR #359. The rebase retains the marked JSON format for structured MessagePack data so queued events preserve numeric values and can replay across both builds. The stack uses the existing SDK major version.
 
 ## Keyed activation correction — October 5, 2026
 
