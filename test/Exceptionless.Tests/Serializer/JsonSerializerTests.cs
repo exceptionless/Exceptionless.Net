@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 using Xunit;
 using Exceptionless.Extensions;
+using Exceptionless.Json;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Serializer;
@@ -22,6 +24,33 @@ namespace Exceptionless.Tests.Serializer {
 
         protected virtual IJsonSerializer GetSerializer() {
             return new DefaultJsonSerializer();
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(10)]
+        public void Serialize_WithLegacyIgnoreAttribute_OmitsDecoratedMembers(int maxDepth) {
+            // Arrange
+            var serializer = GetSerializer();
+            var value = new LegacyIgnoreFixture();
+
+            // Act
+            using var document = JsonDocument.Parse(serializer.Serialize(value, maxDepth: maxDepth));
+
+            // Assert
+            Assert.Equal("visible", document.RootElement.GetProperty("public_field").GetString());
+            Assert.False(document.RootElement.TryGetProperty("ignored_field", out _));
+            Assert.False(document.RootElement.TryGetProperty("ignored_property", out _));
+        }
+
+        private sealed class LegacyIgnoreFixture {
+            public string PublicField = "visible";
+
+            [ExceptionlessIgnore]
+            public string IgnoredField = "synthetic field";
+
+            [ExceptionlessIgnore]
+            public string IgnoredProperty { get; set; } = "synthetic property";
         }
 
         [Fact]

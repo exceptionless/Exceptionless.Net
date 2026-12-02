@@ -30,7 +30,7 @@
 
   <ItemGroup>
     <PackageReference Include="System.Reflection.Metadata" Version="10.0.5" />
-    <PackageReference Include="System.Text.Json" Version="10.0.0" />
+    <PackageReference Include="System.Text.Json" Version="10.0.15" />
     <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.6.3" />
   </ItemGroup>
 

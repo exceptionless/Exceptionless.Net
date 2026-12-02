@@ -8,23 +8,39 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Exceptionless.Extensions;
+using Exceptionless.Json;
 
 namespace Exceptionless.Serializer {
     public class DefaultJsonSerializer : IJsonSerializer, IStorageSerializer {
         private readonly JsonSerializerOptions _serializerOptions;
 
         public DefaultJsonSerializer() {
+            var typeInfoResolver = new DefaultJsonTypeInfoResolver();
+            typeInfoResolver.Modifiers.Add(RemoveLegacyIgnoredMembers);
+
             _serializerOptions = new JsonSerializerOptions {
                 DefaultIgnoreCondition = JsonIgnoreCondition.Never,
                 PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
                 PropertyNameCaseInsensitive = true,
+                IncludeFields = true,
                 NumberHandling = JsonNumberHandling.AllowReadingFromString,
-                TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+                TypeInfoResolver = typeInfoResolver
             };
 
             _serializerOptions.Converters.Add(new JsonStringEnumConverter());
             _serializerOptions.Converters.Add(new DataDictionaryConverter());
             _serializerOptions.Converters.Add(new SettingsDictionaryConverter());
+        }
+
+        private static void RemoveLegacyIgnoredMembers(JsonTypeInfo typeInfo) {
+            if (typeInfo.Kind != JsonTypeInfoKind.Object)
+                return;
+
+            for (int index = typeInfo.Properties.Count - 1; index >= 0; index--) {
+                var property = typeInfo.Properties[index];
+                if (property.AttributeProvider?.IsDefined(typeof(ExceptionlessIgnoreAttribute), inherit: true) == true)
+                    typeInfo.Properties.RemoveAt(index);
+            }
         }
 
         public virtual void Serialize<T>(T data, Stream outputStream) {
