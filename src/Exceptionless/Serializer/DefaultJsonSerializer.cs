@@ -50,7 +50,7 @@ namespace Exceptionless.Serializer {
             if (data == null)
                 return;
 
-            TrySerialize(data, outputStream, null, 10, true);
+            TrySerialize(data, typeof(T), outputStream, null, 10, true);
         }
 
         public virtual T Deserialize<T>(Stream inputStream) {
@@ -62,7 +62,7 @@ namespace Exceptionless.Serializer {
                 return null;
 
             using (var stream = new MemoryStream()) {
-                if (!TrySerialize(model, stream, exclusions, maxDepth, continueOnSerializationError))
+                if (!TrySerialize(model, model.GetType(), stream, exclusions, maxDepth, continueOnSerializationError))
                     return null;
 
                 return Encoding.UTF8.GetString(stream.ToArray());
@@ -84,10 +84,10 @@ namespace Exceptionless.Serializer {
             return (JsonTypeInfo<T>)GetTypeInfo(typeof(T));
         }
 
-        private bool TrySerialize(object model, Stream outputStream, string[] exclusions, int maxDepth, bool continueOnSerializationError) {
+        private bool TrySerialize(object model, Type declaredType, Stream outputStream, string[] exclusions, int maxDepth, bool continueOnSerializationError) {
             using (var writer = new Utf8JsonWriter(outputStream)) {
                 var valueWriter = new JsonValueWriter(_serializerOptions, exclusions, maxDepth, continueOnSerializationError);
-                return valueWriter.TryWrite(writer, model, model.GetType());
+                return valueWriter.TryWrite(writer, model, declaredType);
             }
         }
 

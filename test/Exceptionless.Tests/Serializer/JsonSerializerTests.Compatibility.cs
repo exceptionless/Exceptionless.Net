@@ -557,6 +557,42 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
+        public void SerializeStream_WithPolymorphicRoot_RoundTripsDeclaredType() {
+            // Arrange
+            var serializer = new DefaultJsonSerializer(CompatibilityJsonSerializerContext.Default);
+            PolymorphicBaseModel original = new PolymorphicDerivedModel { BaseValue = "base", DerivedValue = "derived" };
+            using var stream = new System.IO.MemoryStream();
+
+            // Act
+            serializer.Serialize(original, stream);
+            stream.Position = 0;
+            var restored = serializer.Deserialize<PolymorphicBaseModel>(stream);
+
+            // Assert
+            var derived = Assert.IsType<PolymorphicDerivedModel>(restored);
+            Assert.Equal("base", derived.BaseValue);
+            Assert.Equal("derived", derived.DerivedValue);
+        }
+
+        [Fact]
+        public void SerializeStream_WithClassNumberHandling_AppliesItToNumericMembers() {
+            // Arrange
+            var model = new ClassNumberHandlingModel { Amount = 1.25m, Values = new[] { 2 }, Strict = 3, Nested = new NumberHandlingNestedModel { Count = 4 } };
+            using var stream = new System.IO.MemoryStream();
+
+            // Act
+            new DefaultJsonSerializer().Serialize(model, stream);
+            stream.Position = 0;
+            using var document = JsonDocument.Parse(stream);
+
+            // Assert
+            Assert.Equal("1.25", document.RootElement.GetProperty("amount").GetString());
+            Assert.Equal("2", document.RootElement.GetProperty("values")[0].GetString());
+            Assert.Equal(3, document.RootElement.GetProperty("strict").GetInt32());
+            Assert.Equal(4, document.RootElement.GetProperty("nested").GetProperty("count").GetInt32());
+        }
+
+        [Fact]
         public void SerializeStream_WithDefaultDepthLimit_TruncatesNestedModel() {
             // Arrange
             var root = new NestedModel { Message = "Level 1" };
@@ -668,6 +704,21 @@ namespace Exceptionless.Tests.Serializer {
 
     public class PublicFieldModel {
         public string Name;
+    }
+
+    [JsonNumberHandling(JsonNumberHandling.WriteAsString)]
+    public sealed class ClassNumberHandlingModel {
+        public decimal Amount { get; set; }
+        public int[] Values { get; set; }
+
+        [JsonNumberHandling(JsonNumberHandling.Strict)]
+        public int Strict { get; set; }
+
+        public NumberHandlingNestedModel Nested { get; set; }
+    }
+
+    public sealed class NumberHandlingNestedModel {
+        public int Count { get; set; }
     }
 
     public class FloatingPointModel {

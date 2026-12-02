@@ -31,11 +31,11 @@ namespace Exceptionless.Serializer {
             _continueOnSerializationError = continueOnSerializationError;
         }
 
-        public bool TryWrite(Utf8JsonWriter writer, object value, Type type) {
+        public bool TryWrite(Utf8JsonWriter writer, object value, Type declaredType) {
             if (writer == null)
                 throw new ArgumentNullException(nameof(writer));
 
-            return TryWriteValue(writer, null, value, type, type, 0);
+            return TryWriteValue(writer, null, value, value?.GetType() ?? declaredType, declaredType, 0);
         }
 
         private bool TryWriteValue(Utf8JsonWriter writer, string propertyName, object value, Type type, Type depthType, int currentDepth, Type declaredContractType = null) {
@@ -264,8 +264,9 @@ namespace Exceptionless.Serializer {
                     continue;
                 }
 
-                if (property.CustomConverter != null || property.NumberHandling.HasValue) {
-                    TryWritePropertyWithOverrides(writer, property, propertyValue, currentDepth + 1);
+                JsonNumberHandling? numberHandling = GetPropertyNumberHandling(typeInfo, property);
+                if (property.CustomConverter != null || numberHandling.HasValue) {
+                    TryWritePropertyWithOverrides(writer, property, propertyValue, numberHandling, currentDepth + 1);
                     continue;
                 }
 
@@ -353,7 +354,18 @@ namespace Exceptionless.Serializer {
             TryWriteValue(writer, propertyName, value, type, depthType, currentDepth + 1, declaredType);
         }
 
-        private bool TryWritePropertyWithOverrides(Utf8JsonWriter writer, JsonPropertyInfo property, object value, int currentDepth) {
+        private JsonNumberHandling? GetPropertyNumberHandling(JsonTypeInfo containingType, JsonPropertyInfo property) {
+            if (property.NumberHandling.HasValue || !containingType.NumberHandling.HasValue)
+                return property.NumberHandling;
+
+            if (!TryGetTypeInfo(property.PropertyType, out var propertyType))
+                return null;
+
+            Type numericType = propertyType.ElementType ?? property.PropertyType;
+            return (Nullable.GetUnderlyingType(numericType) ?? numericType).IsNumeric() ? containingType.NumberHandling : null;
+        }
+
+        private bool TryWritePropertyWithOverrides(Utf8JsonWriter writer, JsonPropertyInfo property, object value, JsonNumberHandling? numberHandling, int currentDepth) {
             try {
                 bool isPrimitiveType = IsPrimitiveType(property.PropertyType);
                 if (isPrimitiveType ? currentDepth > _maxDepth : currentDepth >= _maxDepth)
@@ -363,8 +375,8 @@ namespace Exceptionless.Serializer {
                     return false;
 
                 var options = new JsonSerializerOptions(_options);
-                if (property.NumberHandling.HasValue)
-                    options.NumberHandling = property.NumberHandling.Value;
+                if (numberHandling.HasValue)
+                    options.NumberHandling = numberHandling.Value;
                 if (property.CustomConverter != null)
                     options.Converters.Insert(0, property.CustomConverter);
 
