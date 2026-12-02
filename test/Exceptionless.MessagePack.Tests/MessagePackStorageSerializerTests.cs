@@ -1,4 +1,7 @@
-﻿using Exceptionless.Dependency;
+﻿using System.IO;
+using Exceptionless.Dependency;
+using Exceptionless.Models;
+using Exceptionless.Models.Data;
 using Exceptionless.Serializer;
 using Exceptionless.Tests.Serializer;
 using Xunit;
@@ -17,6 +20,25 @@ namespace Exceptionless.MessagePack.Tests {
         [Fact(Skip = "This test is flakey cross platform")]
         public override void CanSerializeEnvironmentInfo() {
             base.CanSerializeEnvironmentInfo();
+        }
+
+        [Fact]
+        public void Serialize_WithStringProcessArchitecture_RoundTripsEnvironmentInfo() {
+            // Arrange
+            var environment = new EnvironmentInfo();
+            environment.Data["ProcessArchitecture"] = "Arm64";
+            var original = new Event { Data = { [Event.KnownDataKeys.EnvironmentInfo] = environment } };
+            var serializer = Resolver.GetStorageSerializer();
+            using var stream = new MemoryStream();
+
+            // Act
+            serializer.Serialize(original, stream);
+            stream.Position = 0;
+            var roundTripped = serializer.Deserialize<Event>(stream);
+
+            // Assert
+            var result = Assert.IsType<EnvironmentInfo>(roundTripped.Data[Event.KnownDataKeys.EnvironmentInfo]);
+            Assert.Equal("Arm64", result.Data["ProcessArchitecture"]);
         }
 
         [Fact]
