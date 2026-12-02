@@ -3,10 +3,8 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
-using System.Text.Json;
 using Xunit;
 using Exceptionless.Extensions;
-using Exceptionless.Json;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Serializer;
@@ -16,7 +14,7 @@ using LogLevel = Exceptionless.Logging.LogLevel;
 using Module = Exceptionless.Models.Data.Module;
 
 namespace Exceptionless.Tests.Serializer {
-    public class JsonSerializerTests {
+    public partial class JsonSerializerTests {
         private readonly TestOutputWriter _writer;
         public JsonSerializerTests(ITestOutputHelper output) {
             _writer = new TestOutputWriter(output);
@@ -24,33 +22,6 @@ namespace Exceptionless.Tests.Serializer {
 
         protected virtual IJsonSerializer GetSerializer() {
             return new DefaultJsonSerializer();
-        }
-
-        [Theory]
-        [InlineData(0)]
-        [InlineData(10)]
-        public void Serialize_WithLegacyIgnoreAttribute_OmitsDecoratedMembers(int maxDepth) {
-            // Arrange
-            var serializer = GetSerializer();
-            var value = new LegacyIgnoreFixture();
-
-            // Act
-            using var document = JsonDocument.Parse(serializer.Serialize(value, maxDepth: maxDepth));
-
-            // Assert
-            Assert.Equal("visible", document.RootElement.GetProperty("public_field").GetString());
-            Assert.False(document.RootElement.TryGetProperty("ignored_field", out _));
-            Assert.False(document.RootElement.TryGetProperty("ignored_property", out _));
-        }
-
-        private sealed class LegacyIgnoreFixture {
-            public string PublicField = "visible";
-
-            [ExceptionlessIgnore]
-            public string IgnoredField = "synthetic field";
-
-            [ExceptionlessIgnore]
-            public string IgnoredProperty { get; set; } = "synthetic property";
         }
 
         [Fact]
@@ -390,6 +361,7 @@ namespace Exceptionless.Tests.Serializer {
             Assert.Equal("{\"message\":\"Testing\",\"nested\":{\"message\":\"Nested\",\"nested\":null}}", json);
         }
 
+
         [Fact]
         public void Serialize_ModelWithNullValues_ShouldIncludeNullObjects() {
             // Arrange
@@ -608,204 +580,6 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
-        public void Serialize_Event_DataDictionaryRoundTrip_PreservesObjectStructure() {
-            // Regression test: After roundtripping through storage (serialize → deserialize),
-            // complex objects in Data become JSON strings. When re-serialized for API submission,
-            // they must be emitted as JSON objects (not escaped strings).
-            var serializer = GetSerializer();
-
-            // Simulate what plugins do: store an object directly in Data
-            var ev = new Event {
-                Type = Event.KnownTypes.Error,
-                Data = {
-                    [Event.KnownDataKeys.Error] = new Error {
-                        Message = "Test error",
-                        Type = "System.Exception"
-                    },
-                    [Event.KnownDataKeys.EnvironmentInfo] = new EnvironmentInfo {
-                        ProcessorCount = 8,
-                        OSName = "Windows",
-                        OSVersion = "10.0"
-                    }
-                }
-            };
-
-            // First serialize (to storage) - uses Serialize<T> stream path via string overload
-            string storageJson = serializer.Serialize(ev);
-
-            // Verify first serialization produces JSON objects for data values
-            Assert.Contains("\"@error\":", storageJson);
-            Assert.DoesNotContain("\"@error\":\"", storageJson); // should NOT be a string
-
-            // Roundtrip through storage (deserialize then re-serialize, simulating queue)
-            var deserialized = (Event)serializer.Deserialize(storageJson, typeof(Event));
-
-            // After deserialization, complex Data values become strings (DataDictionaryConverter behavior)
-            Assert.IsType<string>(deserialized.Data[Event.KnownDataKeys.Error]);
-            Assert.IsType<string>(deserialized.Data[Event.KnownDataKeys.EnvironmentInfo]);
-
-            // Re-serialize for API submission - JSON strings must be emitted as raw JSON objects
-            string apiJson = serializer.Serialize(deserialized);
-            Assert.DoesNotContain("\"@error\":\"", apiJson); // Must NOT be an escaped string
-            Assert.DoesNotContain("\"@environment\":\"", apiJson);
-            // Verify roundtripped JSON preserves the object structure
-            Assert.Contains("\"message\":\"Test error\"", apiJson);
-            Assert.Contains("\"o_s_name\":\"Windows\"", apiJson);
-        }
-
-        [Fact]
-        public void Serialize_DictionaryWithNestedObjectAtDepthLimit_ProducesValidJson() {
-            // Regression test: When a dictionary contains a nested complex object and
-            // the depth limit is reached, WriteValue returned without writing a value
-            // after the property name was already written. The error was silently swallowed
-            // by continueOnSerializationError, falling back to full serialization (violating
-            // the depth limit). This means depth limits don't work for dictionaries.
-            var serializer = GetSerializer();
-            var dict = new Dictionary<string, object> {
-                { "simple", "hello" },
-                { "nested", new Dictionary<string, object> { { "deep", "value" } } }
-            };
-
-            // maxDepth=1: top-level dict is written, nested complex values should be truncated
-            string json = serializer.Serialize(dict, null, maxDepth: 1);
-
-            // Must produce valid JSON
-            Assert.NotNull(json);
-            Assert.Contains("\"simple\":\"hello\"", json);
-            // The nested dictionary should NOT appear at depth (depth limit should be respected)
-            Assert.DoesNotContain("\"deep\"", json);
-        }
-
-        [Fact]
-        public void Serialize_BinaryValue_PreservesBase64Representation() {
-            // Arrange
-            var data = new DataDictionary { ["payload"] = new byte[] { 1, 2, 3 } };
-
-            // Act
-            string json = GetSerializer().Serialize(data);
-
-            // Assert
-            Assert.Equal("{\"payload\":\"AQID\"}", json);
-        }
-
-        [Theory]
-        [InlineData(0)]
-        [InlineData(1)]
-        [InlineData(2)]
-        public void Serialize_GenericDictionary_PreservesObjectShapeAndExclusions(int dictionaryKind) {
-            // Arrange
-            var values = new Dictionary<string, object> {
-                ["MyPayload"] = new User { FirstName = "Visible", PasswordHash = "synthetic-secret" }
-            };
-            object data = dictionaryKind switch {
-                0 => new ReadOnlyDictionary<string, object>(values),
-                1 => new Exceptionless.Models.Collections.ObservableDictionary<string, object>(values),
-                _ => System.Text.Json.Nodes.JsonNode.Parse("""{"MyPayload":{"first_name":"Visible","password_hash":"synthetic-secret"}}""")
-            };
-
-            // Act
-            string json = GetSerializer().Serialize(data, new[] { "Password*" });
-
-            // Assert
-            using var document = System.Text.Json.JsonDocument.Parse(json);
-            Assert.Equal(System.Text.Json.JsonValueKind.Object, document.RootElement.ValueKind);
-            Assert.Contains("Visible", json);
-            Assert.Contains("MyPayload", json);
-            Assert.DoesNotContain("synthetic-secret", json);
-        }
-
-        [Fact]
-        public void Serialize_ArrayWithExclusions_ExcludesNestedProperties() {
-            // Arrange
-            var users = new[] { new User { FirstName = "Visible", PasswordHash = "synthetic-secret" } };
-
-            // Act
-            string json = GetSerializer().Serialize(users, new[] { "Password*" });
-
-            // Assert
-            Assert.Contains("Visible", json);
-            Assert.DoesNotContain("synthetic-secret", json);
-            Assert.DoesNotContain("password_hash", json);
-        }
-
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Serialize_DataDictionaryWithExclusions_ExcludesStructuredValues(bool roundTrip) {
-            // Arrange
-            var serializer = GetSerializer();
-            var data = new DataDictionary {
-                ["payload"] = new User { FirstName = "Visible", PasswordHash = "synthetic-secret" }
-            };
-
-            if (roundTrip)
-                data = (DataDictionary)serializer.Deserialize(serializer.Serialize(data), typeof(DataDictionary));
-
-            // Act
-            string json = serializer.Serialize(data, new[] { "Password*" });
-
-            // Assert
-            Assert.Contains("Visible", json);
-            Assert.DoesNotContain("synthetic-secret", json);
-            Assert.DoesNotContain("password_hash", json);
-        }
-
-        [Fact]
-        public void Serialize_ArrayWithDepthLimit_TruncatesNestedObjects() {
-            // Arrange
-            var values = new[] {
-                new NestedModel { Message = "Visible", Nested = new NestedModel { Message = "too deep" } }
-            };
-
-            // Act
-            string json = GetSerializer().Serialize(values, maxDepth: 2);
-
-            // Assert
-            Assert.Contains("Visible", json);
-            Assert.DoesNotContain("too deep", json);
-        }
-
-        [Fact]
-        public void Serialize_ThrowingEnumerable_DoesNotRetryWithoutExclusions() {
-            // Arrange
-            var serializer = GetSerializer();
-            var values = new ThrowOnceEnumerable();
-
-            // Act
-            string json = serializer.Serialize(values, new[] { "Password*" });
-
-            // Assert
-            Assert.Null(json);
-        }
-
-        [Fact]
-        public void Serialize_ThrowingGetter_RespectsContinueOnSerializationError() {
-            // Arrange
-            var serializer = GetSerializer();
-            var model = new ThrowingProperty();
-
-            // Act & Assert
-            Assert.ThrowsAny<Exception>(() => serializer.Serialize(model, continueOnSerializationError: false));
-        }
-
-        private sealed class ThrowOnceEnumerable : System.Collections.IEnumerable {
-            private bool _hasThrown;
-
-            public System.Collections.IEnumerator GetEnumerator() {
-                if (!_hasThrown) {
-                    _hasThrown = true;
-                    throw new InvalidOperationException("Synthetic enumeration failure.");
-                }
-
-                return new[] { new User { PasswordHash = "synthetic-secret" } }.GetEnumerator();
-            }
-        }
-
-        private sealed class ThrowingProperty {
-            public string Failure => throw new InvalidOperationException("Synthetic getter failure.");
-        }
-
-        [Fact]
         public void Deserialize_Event_ShouldDeserializeReferenceIds() {
             // Arrange
             var serializer = GetSerializer();
@@ -877,4 +651,5 @@ namespace Exceptionless.Tests.Serializer {
         public int ExpirationMonth { get; set; }
         public int ExpirationYear { get; set; }
     }
+
 }

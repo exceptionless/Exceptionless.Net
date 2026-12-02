@@ -124,7 +124,7 @@ namespace Exceptionless {
         /// <param name="ignoreSerializationErrors">Specifies if properties that throw serialization errors should be ignored.</param>
         public EventBuilder SetProperty(string name, object value, int? maxDepth = null, ICollection<string> excludedPropertyNames = null, bool ignoreSerializationErrors = false) {
             if (value != null)
-                Target.AddObject(value, name, maxDepth, excludedPropertyNames, ignoreSerializationErrors);
+                Target.AddObject(value, name, maxDepth, excludedPropertyNames, ignoreSerializationErrors, Client);
 
             return this;
         }
@@ -140,7 +140,7 @@ namespace Exceptionless {
         /// <param name="ignoreSerializationErrors">Specifies if properties that throw serialization errors should be ignored.</param>
         public EventBuilder AddObject(object data, string name = null, int? maxDepth = null, ICollection<string> excludedPropertyNames = null, bool ignoreSerializationErrors = false) {
             if (data != null)
-                Target.AddObject(data, name, maxDepth, excludedPropertyNames, ignoreSerializationErrors);
+                Target.AddObject(data, name, maxDepth, excludedPropertyNames, ignoreSerializationErrors, Client);
 
             return this;
         }

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using MessagePack;
@@ -61,13 +62,14 @@ namespace Exceptionless.MessagePack {
                         writer.Write((string)item.Value);
                         break;
                     default:
-                        if (value.IsRawJson(item.Key) && item.Value is string rawJson) {
-                            writer.Write(RawJsonPrefix + rawJson);
-                        } else {
-                            options.Resolver.GetFormatter<object>()
-                                .Serialize(ref writer, item.Value, options);
+                        // Keep structured JSON intact and escape a literal marker.
+                        if (item.Value is string text && (value.IsRawJson(item.Key, text) || text.StartsWith(RawJsonPrefix, StringComparison.Ordinal))) {
+                            writer.Write(RawJsonPrefix + text);
+                            break;
                         }
 
+                        options.Resolver.GetFormatter<object>()
+                            .Serialize(ref writer, item.Value, options);
                         break;
                 }
             }
@@ -146,16 +148,42 @@ namespace Exceptionless.MessagePack {
 #endif
                     default: {
                             var value = options.Resolver.GetFormatter<object>().Deserialize(ref reader, options);
-                            if (value is string rawJson && rawJson.StartsWith(RawJsonPrefix, StringComparison.Ordinal))
-                                dic.SetRawJson(key, rawJson.Substring(RawJsonPrefix.Length));
-                            else
-                                dic.Add(key, value);
+                            AddStoredValue(dic, key, value);
                             break;
                         }
                 }
             }
             
             return dic;
+        }
+
+        private static void AddStoredValue(DataDictionary dictionary, string key, object value) {
+            if (value is string text && text.StartsWith(RawJsonPrefix, StringComparison.Ordinal)) {
+                string payload = text.Substring(RawJsonPrefix.Length);
+                if (payload.StartsWith(RawJsonPrefix, StringComparison.Ordinal)) {
+                    dictionary.Add(key, payload);
+                    return;
+                }
+
+                if (IsStructuredJson(payload)) {
+                    dictionary.SetRawJson(key, payload);
+                    return;
+                }
+            }
+
+            dictionary.Add(key, value);
+        }
+
+        private static bool IsStructuredJson(string payload) {
+            if (payload.Length == 0 || (payload[0] != '{' && payload[0] != '['))
+                return false;
+
+            try {
+                using var document = JsonDocument.Parse(payload);
+                return true;
+            } catch (JsonException) {
+                return false;
+            }
         }
     }
 }

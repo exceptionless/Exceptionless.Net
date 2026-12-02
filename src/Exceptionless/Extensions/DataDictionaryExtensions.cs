@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Exceptionless.Dependency;
@@ -20,8 +21,10 @@ namespace Exceptionless {
             if (data == null || data is T)
                 return (T)data;
 
-            var json = data as string ?? data.ToString();
             serializer = serializer ?? DependencyResolver.Default.GetJsonSerializer();
+            string json = data is IEnumerable && data is not string
+                ? serializer.Serialize(data, maxDepth: Int32.MaxValue, continueOnSerializationError: false)
+                : data.ToString();
             return serializer.Deserialize<T>(json);
         }
 
@@ -129,7 +132,10 @@ namespace Exceptionless {
                     json = serializer.Serialize(info.Data, exclusions, info.MaxDepthToSerialize.GetValueOrDefault(5), info.IgnoreSerializationErrors);
                 }
             } catch (Exception ex) {
-                json = ex.ToString();
+                // The error text is diagnostic data, not serialized JSON. Keep it as a
+                // normal string so every storage serializer preserves the same value.
+                data.Data[name] = ex.ToString();
+                return;
             }
 
             if (String.IsNullOrEmpty(json))
