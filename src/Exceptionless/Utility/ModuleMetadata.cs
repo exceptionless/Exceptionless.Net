@@ -11,25 +11,29 @@ namespace Exceptionless.Utility {
         private readonly string _assemblyVersion;
         private readonly string _productVersion;
         private readonly string _fileVersion;
+        private readonly string _publicKeyToken;
         private readonly DateTime _createdDate;
         private readonly DateTime _modifiedDate;
 
         public ModuleMetadata(Assembly assembly, AssemblyName name, string publicKeyToken, string path, Guid versionId) {
             VersionId = versionId;
-            PublicKeyToken = publicKeyToken;
+            _publicKeyToken = publicKeyToken;
             _name = name?.Name;
 
             string assemblyVersion = name?.Version?.ToString();
             string infoVersion = assembly.GetInformationalVersion();
             string fileVersion = assembly.GetFileVersion();
+
             if (name is not null)
                 _version = infoVersion ?? fileVersion ?? assemblyVersion;
 
             // Module.Data carries only versions that differ from the displayed version.
             if (!String.IsNullOrEmpty(assemblyVersion) && assemblyVersion != _version)
                 _assemblyVersion = assemblyVersion;
+
             if (!String.IsNullOrEmpty(infoVersion) && infoVersion != _version)
                 _productVersion = infoVersion;
+
             if (!String.IsNullOrEmpty(fileVersion) && fileVersion != _version)
                 _fileVersion = fileVersion;
 
@@ -39,7 +43,8 @@ namespace Exceptionless.Utility {
                     _createdDate = file.CreationTimeUtc;
                     _modifiedDate = file.LastWriteTimeUtc;
                     return;
-                } catch {
+                }
+                catch {
                     // Try each timestamp independently on restricted or unavailable files.
                 }
             }
@@ -49,7 +54,6 @@ namespace Exceptionless.Utility {
         }
 
         public Guid VersionId { get; }
-        public string PublicKeyToken { get; }
 
         public Module CreateModule(bool isEntry) {
             var module = new Module {
@@ -59,14 +63,19 @@ namespace Exceptionless.Utility {
                 CreatedDate = _createdDate,
                 ModifiedDate = _modifiedDate
             };
-            if (PublicKeyToken is not null)
-                module.Data["PublicKeyToken"] = PublicKeyToken;
+
+            if (_publicKeyToken is not null)
+                module.Data["PublicKeyToken"] = _publicKeyToken;
+
             if (_assemblyVersion is not null)
                 module.Data["Version"] = _assemblyVersion;
+
             if (_productVersion is not null)
                 module.Data["ProductVersion"] = _productVersion;
+
             if (_fileVersion is not null)
                 module.Data["FileVersion"] = _fileVersion;
+
             return module;
         }
     }

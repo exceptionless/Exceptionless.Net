@@ -44,7 +44,8 @@ namespace Exceptionless.Tests.Plugins {
                     try {
                         // Act
                         capturedEvent = VerifyModuleMappings(directory.FullName, loadSameFile, generation, out outerContext, out innerContext);
-                    } finally {
+                    }
+                    finally {
                         for (int i = 0; i < 10 && (outerContext?.IsAlive is true || innerContext?.IsAlive is true); i++) {
                             GC.Collect();
                             GC.WaitForPendingFinalizers();
@@ -56,7 +57,8 @@ namespace Exceptionless.Tests.Plugins {
                     Assert.False(innerContext.IsAlive);
                     GC.KeepAlive(capturedEvent);
                 }
-            } finally {
+            }
+            finally {
                 directory.Delete(recursive: true);
             }
         }
@@ -73,11 +75,13 @@ namespace Exceptionless.Tests.Plugins {
                 string outerPath = Path.Combine(directory, "outer.dll");
                 string innerPath = loadSameFile ? outerPath : Path.Combine(directory, "inner.dll");
                 WriteThrowingAssembly(outerPath, FixtureAssemblyName, outerVersion);
+
                 if (!loadSameFile)
                     WriteThrowingAssembly(innerPath, FixtureAssemblyName, innerVersion);
 
                 return VerifyCapturedModules(outerContext.LoadFromAssemblyPath(outerPath), innerContext.LoadFromAssemblyPath(innerPath), outerVersion, innerVersion);
-            } finally {
+            }
+            finally {
                 innerContext.Unload();
                 outerContext.Unload();
             }
@@ -141,9 +145,12 @@ namespace Exceptionless.Tests.Plugins {
                 var inner = Record.Exception(() => throwInner(null));
                 var context = new EventPluginContext(client, new Event());
                 context.ContextData.SetException(Record.Exception(() => throwOuter(inner)));
+
                 new ErrorPlugin().Run(context);
+
                 foreach (var module in context.Event.GetError().Modules.Where(m => m.Name is FixtureAssemblyName))
                     module.Data["Version"] = $"capture {i}";
+
                 events[i] = context.Event;
             });
 
@@ -159,6 +166,7 @@ namespace Exceptionless.Tests.Plugins {
             // Assert
             Assert.Equal(outerAssembly.FullName, innerAssembly.FullName);
             Assert.NotSame(outerAssembly, innerAssembly);
+
             for (int i = 0; i < errors.Length; i++) {
                 var error = errors[i];
                 Assert.Equal(Enumerable.Range(1, error.Modules.Count), error.Modules.Select(m => m.ModuleId));
@@ -174,6 +182,7 @@ namespace Exceptionless.Tests.Plugins {
                 Assert.Equal(File.GetLastWriteTimeUtc(outerAssembly.Location), outerModule.ModifiedDate);
                 Assert.Equal($"capture {i}", outerModule.Data["Version"]);
             }
+
             int nextId = FixtureModuleId(nextError);
             var nextModule = Assert.Single(nextError.Modules, m => m.ModuleId == nextId);
             Assert.Equal("1.0.0.0", nextModule.Data["Version"]);
@@ -183,6 +192,7 @@ namespace Exceptionless.Tests.Plugins {
             Assert.Equal(2, simple.Modules.Where(m => m.Name is FixtureAssemblyName).Select(m => m.ModuleId).Distinct().Count());
             Assert.Empty(withoutModules.Modules);
             Assert.Equal(-1, FixtureModuleId(withoutModules.Inner));
+
             return events[0];
         }
 
@@ -192,6 +202,7 @@ namespace Exceptionless.Tests.Plugins {
 
         private static Action<Exception> GetThrower(Assembly assembly) {
             var method = assembly.GetType(ModuleFixtureType, throwOnError: true).GetMethod(ModuleFixtureMethod);
+
             return (Action<Exception>)method.CreateDelegate(typeof(Action<Exception>));
         }
 
@@ -205,11 +216,14 @@ namespace Exceptionless.Tests.Plugins {
             var module = assembly.DefineDynamicModule(name, Path.GetFileName(path));
 #endif
             assembly.SetCustomAttribute(VersionAttribute<AssemblyFileVersionAttribute>(fileVersion));
+
             foreach (var attribute in extraVersions)
                 assembly.SetCustomAttribute(attribute);
+
             var type = module.DefineType(ModuleFixtureType, TypeAttributes.Public);
             var method = type.DefineMethod(ModuleFixtureMethod, MethodAttributes.Public | MethodAttributes.Static, typeof(void), new[] { typeof(Exception) });
             method.SetImplementationFlags(MethodImplAttributes.NoInlining);
+
             var il = method.GetILGenerator();
             il.Emit(OpCodes.Ldstr, "Synthetic module exception");
             il.Emit(OpCodes.Ldarg_0);
@@ -228,48 +242,79 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         private static Assembly LoadInMemory(string name, params CustomAttributeBuilder[] extraVersions) {
-            string path = Path.Combine(Path.GetTempPath(), name + ".dll");
+            string path = Path.Combine(Path.GetTempPath(), $"{name}.dll");
             try {
                 WriteThrowingAssembly(path, name, "1.2.3.4", extraVersions);
                 return Assembly.Load(File.ReadAllBytes(path));
-            } finally {
+            }
+            finally {
                 File.Delete(path);
             }
         }
 
         [Fact]
-        public void Read_EvictionDisabled_FillsFreeSlotsAndReusesCachedMetadata() {
-            // Arrange
-            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        public void Read_ReusesTheWholeScanAndDropsFilesThatDisappear() {
+            var sdk = typeof(ExceptionlessClient).Assembly;
+            var tests = typeof(ErrorPluginTests).Assembly;
+            var empty = new ModuleMetadataReader();
+            var first = new ModuleMetadataReader(capacity: 1);
+            var sdkMetadata = first.Read(sdk, sdk.Location, null, empty);
+            var testsMetadata = first.Read(tests, tests.Location, null, empty);
+
+            var next = new ModuleMetadataReader();
+            var retained = next.Read(tests, tests.Location, null, first);
+            var restored = new ModuleMetadataReader();
+
+            Assert.NotNull(sdkMetadata);
+            Assert.NotNull(testsMetadata);
+            Assert.Same(testsMetadata, retained);
+            Assert.Same(retained, restored.Read(tests, tests.Location, null, next));
+            Assert.NotSame(sdkMetadata, restored.Read(sdk, sdk.Location, null, next));
+        }
+
+        [Fact]
+        public void Read_ConcurrentScansKeepVersionsOfTheSamePathIsolated() {
+            string path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dll");
             try {
-                var reader = new ModuleMetadataReader(cacheCapacity: 1);
-                string firstPath = Path.Combine(directory.FullName, "first.dll");
-                string secondPath = Path.Combine(directory.FullName, "second.dll");
-                WriteThrowingAssembly(firstPath, "Synthetic.Cache", "1.2.3.4");
-                File.Copy(firstPath, secondPath);
-                ModuleMetadata ReadCopy(string path) => reader.Read(Assembly.Load(File.ReadAllBytes(path)), path,
-                    includeSystem: false, allowCacheEviction: false, log: null);
+                WriteThrowingAssembly(path, "Synthetic.Cache", "1.0.0.0");
+                var original = Assembly.Load(File.ReadAllBytes(path));
+                var previous = new ModuleMetadataReader();
+                var cached = previous.Read(original, path, null, new ModuleMetadataReader());
 
-                // Act
-                var first = ReadCopy(firstPath);
-                var overflow = ReadCopy(secondPath);
-                var firstAgain = ReadCopy(firstPath);
-                var overflowAgain = ReadCopy(secondPath);
+                File.Delete(path);
+                WriteThrowingAssembly(path, "Synthetic.Cache", "2.0.0.0");
+                var replacement = Assembly.Load(File.ReadAllBytes(path));
 
-                // Assert
-                Assert.NotNull(first);
-                Assert.Same(first, firstAgain);
-                Assert.NotSame(overflow, overflowAgain);
-                Assert.Equal("1.2.3.4", overflow.CreateModule(isEntry: false).Version);
-            } finally {
-                directory.Delete(recursive: true);
+                Parallel.For(0, 32, i => {
+                    var scan = new ModuleMetadataReader();
+                    bool useOriginal = i % 2 == 0;
+                    var loaded = useOriginal ? original : replacement;
+                    var metadata = scan.Read(loaded, path, null, previous);
+
+                    Assert.Equal(useOriginal ? "1.0.0.0" : "2.0.0.0", metadata.CreateModule(isEntry: false).Version);
+                    Assert.Same(metadata, scan.Read(loaded, path, null, previous));
+                    Assert.Same(cached, scan.Read(original, path, null, previous));
+                });
             }
+            finally {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Read_FilteredScanExcludesSystemModulesCachedByAnUnfilteredScan() {
+            var assembly = typeof(Enumerable).Assembly;
+            var unfiltered = new ModuleMetadataReader(includeSystem: true);
+            var filtered = new ModuleMetadataReader();
+
+            Assert.NotNull(unfiltered.Read(assembly, assembly.Location, null, new ModuleMetadataReader()));
+            Assert.Null(filtered.Read(assembly, assembly.Location, null, unfiltered));
         }
 
         [Fact]
         public void ToModuleInfo_DuplicateVersionAttributes_UsesFirstOfEachKind() {
             // Arrange
-            var assembly = LoadInMemory("Synthetic.Version" + Guid.NewGuid().ToString("N"),
+            var assembly = LoadInMemory($"Synthetic.Version{Guid.NewGuid():N}",
                 VersionAttribute<AssemblyInformationalVersionAttribute>("preview"),
                 VersionAttribute<AssemblyInformationalVersionAttribute>("release"),
                 VersionAttribute<AssemblyFileVersionAttribute>("9.9.9.9"));
@@ -287,14 +332,14 @@ namespace Exceptionless.Tests.Plugins {
         [Fact]
         public void GetLoadedModules_DynamicAndLocationlessAssemblies_HonorsFiltersAndSkipsUnreadableMetadata() {
             // Arrange
-            var name = new AssemblyName("Synthetic.Dynamic" + Guid.NewGuid().ToString("N")) { Version = new Version(2, 3, 4, 5) };
+            var name = new AssemblyName($"Synthetic.Dynamic{Guid.NewGuid():N}") { Version = new Version(2, 3, 4, 5) };
 #if NET10_0
             var dynamicAssembly = AssemblyBuilder.DefineDynamicAssembly(name, AssemblyBuilderAccess.RunAndCollect);
 #else
             var dynamicAssembly = AppDomain.CurrentDomain.DefineDynamicAssembly(name, AssemblyBuilderAccess.RunAndCollect);
 #endif
             var dynamicModule = dynamicAssembly.DefineDynamicModule(name.Name);
-            string memoryName = "Synthetic.InMemory" + Guid.NewGuid().ToString("N");
+            string memoryName = $"Synthetic.InMemory{Guid.NewGuid():N}";
             var memoryAssembly = LoadInMemory(memoryName);
             var log = new Logging.NullExceptionlessLog();
             string linqAssembly = typeof(Enumerable).Assembly.GetName().Name;
@@ -376,7 +421,7 @@ namespace Exceptionless.Tests.Plugins {
             }
         }
 
-        [Fact (Skip = "There is a bug in the .NET Framework where non thrown exceptions with non custom stack traces cannot be computed #116")]
+        [Fact(Skip = "There is a bug in the .NET Framework where non thrown exceptions with non custom stack traces cannot be computed #116")]
         public void CanHandleExceptionWithOverriddenStackTrace() {
             var client = CreateClient();
             var plugin = new ErrorPlugin();
@@ -587,7 +632,7 @@ namespace Exceptionless.Tests.Plugins {
             foreach (var plugin in errorPlugins) {
                 var context = new EventPluginContext(client, new Event());
                 var exception = new GenericException<ErrorCategory>(ErrorCategory.FirstErrorBucket);
-                var nestedException = new GenericException<ErrorCategory>(ErrorCategory.SecondErrorBucket,exception);
+                var nestedException = new GenericException<ErrorCategory>(ErrorCategory.SecondErrorBucket, exception);
                 context.ContextData.SetException(nestedException);
                 plugin.Run(context);
                 Assert.False(context.Cancel);

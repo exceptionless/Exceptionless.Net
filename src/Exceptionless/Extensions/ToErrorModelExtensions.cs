@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Security;
+using System.Threading;
 using Exceptionless.Dependency;
 using Exceptionless.Extensions;
 using Exceptionless.Logging;
@@ -16,7 +17,8 @@ using StackFrame = System.Diagnostics.StackFrame;
 
 namespace Exceptionless {
     internal static class ToErrorModelExtensions {
-        private static readonly ModuleMetadataReader _moduleMetadata = new(cacheCapacity: 1024);
+        private static ModuleMetadataReader _lastScan = new();
+
         private static readonly string[] _exceptionExclusions = {
             "@exceptionless", "Data", "HelpLink", "ExceptionContext", "InnerExceptions", "InnerException", "Errors", "Types",
             "Message", "Source", "StackTrace", "TargetSite", "HResult",
@@ -61,8 +63,9 @@ namespace Exceptionless {
                 PropertyInfo info = type.GetProperty("HResult", BindingFlags.Public | BindingFlags.Instance);
                 if (info != null)
                     error.Code = info.GetValue(exception, null).ToString();
-            } catch (Exception ex) {
-                log.Error(typeof(ExceptionlessClient), ex, "Error populating HResult Code: " + ex.Message);
+            }
+            catch (Exception ex) {
+                log.Error(typeof(ExceptionlessClient), ex, $"Error populating HResult Code: {ex.Message}");
             }
 
 #if NET45
@@ -72,7 +75,7 @@ namespace Exceptionless {
                     error.TargetMethod.PopulateMethod(moduleAssemblies, exception.TargetSite);
                 }
             } catch (Exception ex) {
-                log.Error(typeof(ExceptionlessClient), ex, "Error populating TargetMethod: " + ex.Message);
+                log.Error(typeof(ExceptionlessClient), ex, $"Error populating TargetMethod: {ex.Message}");
             }
 #endif
 
@@ -91,17 +94,20 @@ namespace Exceptionless {
                         error.Data[key] = item;
                     }
                 }
-            } catch (Exception ex) {
-                log.Error(typeof(ExceptionlessClient), ex, "Error populating Data: " + ex.Message);
+            }
+            catch (Exception ex) {
+                log.Error(typeof(ExceptionlessClient), ex, $"Error populating Data: {ex.Message}");
             }
 
             try {
                 var extraProperties = type.GetPublicProperties().Where(p => !p.Name.AnyWildcardMatches(exclusions, true)).ToDictionary(p => p.Name, p => {
                     try {
                         return p.GetValue(exception, null);
-                    } catch (Exception ex) {
-                        log.Error(typeof(ExceptionlessClient), ex, String.Format("Error getting extra exception property {0} value: {1}", p.Name, ex.Message));
                     }
+                    catch (Exception ex) {
+                        log.Error(typeof(ExceptionlessClient), ex, $"Error getting extra exception property {p.Name} value: {ex.Message}");
+                    }
+
                     return null;
                 });
 
@@ -115,8 +121,9 @@ namespace Exceptionless {
                         MaxDepthToSerialize = 5
                     }, client);
                 }
-            } catch (Exception ex) {
-                log.Error(typeof(ExceptionlessClient), ex, "Error populating extra exception properties: " + ex.Message);
+            }
+            catch (Exception ex) {
+                log.Error(typeof(ExceptionlessClient), ex, $"Error populating extra exception properties: {ex.Message}");
             }
 
             if (exception.InnerException is not null)
@@ -140,17 +147,20 @@ namespace Exceptionless {
         private static string GetMessage(this Exception exception, string typeName) {
             string defaultMessage = $"Exception of type '{typeName}' was thrown.";
             string message = !String.IsNullOrEmpty(exception.Message) ? exception.Message.Trim() : null;
+
             return !String.IsNullOrEmpty(message) ? message : defaultMessage;
         }
 
         internal static ModuleCollection GetLoadedModules(IExceptionlessLog log, bool includeSystem = false, bool includeDynamic = false, List<Assembly> moduleAssemblies = null) {
             var modules = new ModuleCollection();
             try {
+                var previous = Volatile.Read(ref _lastScan);
+                var assemblies = AppDomain.CurrentDomain.GetAssemblies();
+                var current = new ModuleMetadataReader(assemblies.Length, includeSystem);
                 var entryAssembly = Assembly.GetEntryAssembly();
-                foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies()) {
-                    // Later modules can reuse any cached path without evicting the start of a large inventory.
-                    bool allowCacheEviction = modules.Count < _moduleMetadata.CacheCapacity;
-                    var module = TryGetModuleInfo(assembly, entryAssembly, log, includeSystem, includeDynamic, allowCacheEviction);
+
+                foreach (Assembly assembly in assemblies) {
+                    var module = TryGetModuleInfo(assembly, entryAssembly, log, includeDynamic, current, previous);
                     if (module is null)
                         continue;
 
@@ -158,8 +168,12 @@ namespace Exceptionless {
                     modules.Add(module);
                     moduleAssemblies?.Add(assembly);
                 }
-            } catch (Exception ex) {
-                log.Error(typeof(ExceptionlessClient), ex, "Error loading modules: " + ex.Message);
+
+                // A published scan is read-only. Discard ours if another capture already replaced it.
+                Interlocked.CompareExchange(ref _lastScan, current, previous);
+            }
+            catch (Exception ex) {
+                log.Error(typeof(ExceptionlessClient), ex, $"Error loading modules: {ex.Message}");
             }
 
             return modules;
@@ -172,11 +186,11 @@ namespace Exceptionless {
                 frames = st.GetFrames();
             }
             catch (Exception ex) {
-                log.Error(typeof(ExceptionlessClient), ex, "Error getting stack frames: " + ex.Message);
+                log.Error(typeof(ExceptionlessClient), ex, $"Error getting stack frames: {ex.Message}");
             }
 
             if (frames == null || frames.Length == 0) {
-                log.Debug(typeof(ExceptionlessClient), "Error " + error.Message + " contained no stack frames");
+                log.Debug(typeof(ExceptionlessClient), $"Error {error.Message} contained no stack frames");
                 return;
             }
 
@@ -192,14 +206,16 @@ namespace Exceptionless {
 #if NET45
                     stackFrame.Data["NativeOffset"] = frame.GetNativeOffset();
 #endif
-                } catch (Exception ex) {
-                    log.Error(typeof(ExceptionlessClient), ex, "Error populating StackFrame offset info: " + ex.Message);
+                }
+                catch (Exception ex) {
+                    log.Error(typeof(ExceptionlessClient), ex, $"Error populating StackFrame offset info: {ex.Message}");
                 }
 
                 try {
                     stackFrame.PopulateMethod(moduleAssemblies, frame.GetMethod());
-                } catch (Exception ex) {
-                    log.Error(typeof(ExceptionlessClient), ex, "Error populating StackFrame method info: " + ex.Message);
+                }
+                catch (Exception ex) {
+                    log.Error(typeof(ExceptionlessClient), ex, $"Error populating StackFrame method info: {ex.Message}");
                 }
 
                 error.StackTrace.Add(stackFrame);
@@ -211,15 +227,16 @@ namespace Exceptionless {
                 return;
 
             method.Name = methodBase.Name;
+
             if (methodBase.DeclaringType != null) {
                 method.DeclaringNamespace = methodBase.DeclaringType.Namespace;
+
                 if (methodBase.DeclaringType.GetTypeInfo().MemberType == MemberTypes.NestedType && methodBase.DeclaringType.DeclaringType != null)
-                    method.DeclaringType = methodBase.DeclaringType.DeclaringType.Name + "+" + methodBase.DeclaringType.Name;
+                    method.DeclaringType = $"{methodBase.DeclaringType.DeclaringType.Name}+{methodBase.DeclaringType.Name}";
                 else
                     method.DeclaringType = methodBase.DeclaringType.Name;
             }
 
-            //method.Data["Attributes"] = (int)methodBase.Attributes;
             if (methodBase.IsGenericMethod) {
                 foreach (Type type in methodBase.GetGenericArguments())
                     method.GenericArguments.Add(type.Name);
@@ -268,25 +285,29 @@ namespace Exceptionless {
             if (assembly is null)
                 return null;
 
-            return TryGetModuleInfo(assembly, Assembly.GetEntryAssembly(), log: null, includeSystem: true, includeDynamic: true);
+            return TryGetModuleInfo(assembly, Assembly.GetEntryAssembly(), log: null, includeDynamic: true,
+                new ModuleMetadataReader(includeSystem: true), Volatile.Read(ref _lastScan));
         }
 
         private static Module TryGetModuleInfo(Assembly assembly, Assembly entryAssembly, IExceptionlessLog log,
-            bool includeSystem, bool includeDynamic, bool allowCacheEviction = true) {
+            bool includeDynamic, ModuleMetadataReader current, ModuleMetadataReader previous) {
             try {
                 string path = null;
                 try {
                     if (!assembly.IsDynamic)
                         path = assembly.Location;
+
                     if (!includeDynamic && String.IsNullOrEmpty(path))
                         return null;
-                } catch (Exception ex) when (includeDynamic || ex is SecurityException) {
+                }
+                catch (Exception ex) when (includeDynamic || ex is SecurityException) {
                     log?.Error(typeof(ExceptionlessClient), ex, "Assembly location is unavailable.");
                 }
 
-                var metadata = _moduleMetadata.Read(assembly, path, includeSystem, allowCacheEviction, log);
+                var metadata = current.Read(assembly, path, log, previous);
                 return metadata?.CreateModule(isEntry: ReferenceEquals(assembly, entryAssembly));
-            } catch (Exception ex) {
+            }
+            catch (Exception ex) {
                 log?.Error(typeof(ExceptionlessClient), ex, "Error reading module metadata.");
                 return null;
             }

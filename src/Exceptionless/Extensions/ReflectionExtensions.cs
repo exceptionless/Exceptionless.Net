@@ -8,7 +8,8 @@ namespace Exceptionless {
         public static AssemblyName GetAssemblyName(this Assembly assembly) {
             try {
                 return assembly.GetName();
-            } catch { }
+            }
+            catch { }
 
             return new AssemblyName(assembly.FullName);
         }
@@ -16,7 +17,8 @@ namespace Exceptionless {
         public static DateTime? GetCreationTime(this Assembly assembly) {
             try {
                 return File.GetCreationTimeUtc(assembly.Location);
-            } catch {}
+            }
+            catch { }
 
             return null;
         }
@@ -24,7 +26,8 @@ namespace Exceptionless {
         public static DateTime? GetLastWriteTime(this Assembly assembly) {
             try {
                 return File.GetLastWriteTimeUtc(assembly.Location);
-            } catch {}
+            }
+            catch { }
 
             return null;
         }

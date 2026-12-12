@@ -1,6 +1,5 @@
 using System;
 using System.CodeDom.Compiler;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -14,72 +13,57 @@ namespace Exceptionless.Utility {
             "b03f5f7f11d50a3a",
             "31bf3856ad364e35"
         };
-        private readonly ConcurrentDictionary<string, ModuleMetadata> _cache = new();
-        private readonly Queue<string> _paths = new();
 
-        public ModuleMetadataReader(int cacheCapacity) {
-            if (cacheCapacity <= 0)
-                throw new ArgumentOutOfRangeException(nameof(cacheCapacity));
-            CacheCapacity = cacheCapacity;
+        private readonly Dictionary<string, ModuleMetadata> _metadata;
+        private readonly bool _includeSystem;
+
+        public ModuleMetadataReader(int capacity = 0, bool includeSystem = false) {
+            _metadata = new Dictionary<string, ModuleMetadata>(capacity, StringComparer.Ordinal);
+            _includeSystem = includeSystem;
         }
 
-        public int CacheCapacity { get; }
-
-        public ModuleMetadata Read(Assembly assembly, string path, bool includeSystem, bool allowCacheEviction, IExceptionlessLog log) {
+        public ModuleMetadata Read(Assembly assembly, string path, IExceptionlessLog log, ModuleMetadataReader previous) {
             Guid versionId = Guid.Empty;
             if (!String.IsNullOrEmpty(path)) {
                 try {
                     versionId = assembly.ManifestModule.ModuleVersionId;
-                } catch {
+                }
+                catch {
                     // Restricted reflection can still provide the usual module metadata.
                 }
             }
 
-            ModuleMetadata metadata = null;
-            if (versionId != Guid.Empty && _cache.TryGetValue(path, out var cached) && cached.VersionId == versionId)
-                metadata = cached;
+            if (versionId != Guid.Empty) {
+                // Several load contexts can share one file. Only reuse a prior scan with the same filter.
+                if (_metadata.TryGetValue(path, out var current) && current.VersionId == versionId)
+                    return current;
 
-            AssemblyName name = null;
-            string publicKeyToken = metadata?.PublicKeyToken;
-            if (metadata is null) {
-                name = assembly.GetAssemblyName();
-                if (name?.GetPublicKeyToken() is { Length: > 0 } token)
-                    publicKeyToken = token.ToHex();
+                if (previous._includeSystem == _includeSystem && previous._metadata.TryGetValue(path, out var cached) && cached.VersionId == versionId) {
+                    _metadata[path] = cached;
+                    return cached;
+                }
             }
 
-            if (!includeSystem) {
+            var name = assembly.GetAssemblyName();
+            string publicKeyToken = name?.GetPublicKeyToken() is { Length: > 0 } token ? token.ToHex() : null;
+
+            if (!_includeSystem) {
                 try {
                     if (_msPublicKeyTokens.Contains(publicKeyToken) || assembly.IsDefined(typeof(GeneratedCodeAttribute), inherit: false))
                         return null;
-                } catch (Exception ex) {
-                    log?.Error(typeof(ExceptionlessClient), ex, "Error while checking if assembly " + assembly.FullName + " should be added to modules:" + ex.Message);
+                }
+                catch (Exception ex) {
+                    versionId = Guid.Empty;
+                    log?.Error(typeof(ExceptionlessClient), ex, $"Error checking whether to include assembly {assembly.FullName}: {ex.Message}");
                 }
             }
 
-            if (metadata is not null)
-                return metadata;
+            var metadata = new ModuleMetadata(assembly, name, publicKeyToken, path, versionId);
 
-            metadata = new ModuleMetadata(assembly, name, publicKeyToken, path, versionId);
             if (versionId != Guid.Empty)
-                Store(path, metadata, allowCacheEviction);
+                _metadata[path] = metadata;
+
             return metadata;
-        }
-
-        private void Store(string path, ModuleMetadata metadata, bool allowEviction) {
-            lock (_paths) {
-                if (!_cache.ContainsKey(path)) {
-                    if (_paths.Count == CacheCapacity) {
-                        if (!allowEviction)
-                            return;
-
-                        _cache.TryRemove(_paths.Dequeue(), out _);
-                    }
-
-                    _paths.Enqueue(path);
-                }
-
-                _cache[path] = metadata;
-            }
         }
     }
 }
