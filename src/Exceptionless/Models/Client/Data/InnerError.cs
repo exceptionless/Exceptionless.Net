@@ -1,5 +1,5 @@
 ﻿namespace Exceptionless.Models.Data {
-    [Json.JsonObject(NamingStrategyType = typeof(Json.Serialization.SnakeCaseNamingStrategy))]
+
     public class InnerError : IData {
         public InnerError() {
             Data = new DataDictionary();
@@ -48,10 +48,13 @@
         public override bool Equals(object obj) {
             if (ReferenceEquals(null, obj))
                 return false;
+
             if (ReferenceEquals(this, obj))
                 return true;
+
             if (obj.GetType() != this.GetType())
                 return false;
+
             return Equals((InnerError)obj);
         }
 
