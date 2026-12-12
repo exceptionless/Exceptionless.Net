@@ -51,8 +51,6 @@ namespace Exceptionless {
             };
 
             if (!isInner && client.Configuration.IncludeModules) {
-                // Rebuild the frame lookup once per exception chain because assemblies can load or unload.
-                // Only file-backed module metadata is reused across errors.
                 moduleAssemblies = new List<Assembly>();
                 error.Modules = GetLoadedModules(log, moduleAssemblies: moduleAssemblies);
             }
@@ -151,13 +149,20 @@ namespace Exceptionless {
             return !String.IsNullOrEmpty(message) ? message : defaultMessage;
         }
 
+        /// <summary>
+        /// Assigns event-local module IDs and optionally records the matching assemblies in the same order.
+        /// </summary>
         internal static ModuleCollection GetLoadedModules(IExceptionlessLog log, bool includeSystem = false, bool includeDynamic = false, List<Assembly> moduleAssemblies = null) {
             var modules = new ModuleCollection();
             try {
                 var previous = Volatile.Read(ref _lastScan);
                 var assemblies = AppDomain.CurrentDomain.GetAssemblies();
-                var current = new ModuleMetadataReader(assemblies.Length, includeSystem);
+                int capacity = previous.FileCount > 0 ? Math.Min(previous.FileCount, assemblies.Length) : assemblies.Length;
+                var current = new ModuleMetadataReader(capacity, includeSystem);
                 var entryAssembly = Assembly.GetEntryAssembly();
+
+                if (moduleAssemblies is not null && moduleAssemblies.Capacity < assemblies.Length)
+                    moduleAssemblies.Capacity = assemblies.Length;
 
                 foreach (Assembly assembly in assemblies) {
                     var module = TryGetModuleInfo(assembly, entryAssembly, log, includeDynamic, current, previous);
@@ -264,6 +269,9 @@ namespace Exceptionless {
             method.ModuleId = GetModuleId(moduleAssemblies, methodBase);
         }
 
+        /// <summary>
+        /// Matches the exact assembly instance because different load contexts can share the same DLL.
+        /// </summary>
         private static int GetModuleId(List<Assembly> moduleAssemblies, MethodBase method) {
             if (moduleAssemblies is null)
                 return -1;

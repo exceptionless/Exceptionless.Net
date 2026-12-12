@@ -40,11 +40,16 @@ namespace Exceptionless {
             return assembly.GetAssemblyName().Version.ToString();
         }
 
-        // Emitted assemblies can repeat version attributes. Take the first match to avoid AmbiguousMatchException.
+        /// <summary>
+        /// Returns the first file version when an emitted assembly repeats the attribute.
+        /// </summary>
         public static string GetFileVersion(this Assembly assembly) {
             return assembly.GetCustomAttributes<AssemblyFileVersionAttribute>().FirstOrDefault()?.Version;
         }
 
+        /// <summary>
+        /// Returns the first informational version when an emitted assembly repeats the attribute.
+        /// </summary>
         public static string GetInformationalVersion(this Assembly assembly) {
             return assembly.GetCustomAttributes<AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
         }

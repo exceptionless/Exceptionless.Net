@@ -148,7 +148,7 @@ namespace Exceptionless.Tests.Plugins {
 
                 new ErrorPlugin().Run(context);
 
-                foreach (var module in context.Event.GetError().Modules.Where(m => m.Name is FixtureAssemblyName))
+                foreach (var module in context.Event.GetError().Modules.Where(m => String.Equals(m.Name, FixtureAssemblyName)))
                     module.Data["Version"] = $"capture {i}";
 
                 events[i] = context.Event;
@@ -170,7 +170,7 @@ namespace Exceptionless.Tests.Plugins {
             for (int i = 0; i < errors.Length; i++) {
                 var error = errors[i];
                 Assert.Equal(Enumerable.Range(1, error.Modules.Count), error.Modules.Select(m => m.ModuleId));
-                var modules = error.Modules.Where(m => m.Name is FixtureAssemblyName).ToList();
+                var modules = error.Modules.Where(m => String.Equals(m.Name, FixtureAssemblyName)).ToList();
                 Assert.Equal(2, modules.Count);
                 int outerId = FixtureModuleId(error);
                 int innerId = FixtureModuleId(error.Inner);
@@ -186,10 +186,12 @@ namespace Exceptionless.Tests.Plugins {
             int nextId = FixtureModuleId(nextError);
             var nextModule = Assert.Single(nextError.Modules, m => m.ModuleId == nextId);
             Assert.Equal("1.0.0.0", nextModule.Data["Version"]);
-            var frameworkFrames = filtered.StackTrace.Where(f => f.DeclaringNamespace == typeof(Enumerable).Namespace).ToList();
+
+            var frameworkFrames = filtered.StackTrace.Where(f => String.Equals(f.DeclaringNamespace, typeof(Enumerable).Namespace)).ToList();
             Assert.NotEmpty(frameworkFrames);
             Assert.All(frameworkFrames, frame => Assert.Equal(-1, frame.ModuleId));
-            Assert.Equal(2, simple.Modules.Where(m => m.Name is FixtureAssemblyName).Select(m => m.ModuleId).Distinct().Count());
+
+            Assert.Equal(2, simple.Modules.Where(m => String.Equals(m.Name, FixtureAssemblyName)).Select(m => m.ModuleId).Distinct().Count());
             Assert.Empty(withoutModules.Modules);
             Assert.Equal(-1, FixtureModuleId(withoutModules.Inner));
 
@@ -197,7 +199,7 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         private static int FixtureModuleId(InnerError error) {
-            return Assert.Single(error.StackTrace, f => f.DeclaringType is ModuleFixtureType).ModuleId;
+            return Assert.Single(error.StackTrace, f => String.Equals(f.DeclaringType, ModuleFixtureType)).ModuleId;
         }
 
         private static Action<Exception> GetThrower(Assembly assembly) {
@@ -302,13 +304,19 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
-        public void Read_FilteredScanExcludesSystemModulesCachedByAnUnfilteredScan() {
+        public void Read_SystemFilterChangesWorkInBothDirections() {
             var assembly = typeof(Enumerable).Assembly;
             var unfiltered = new ModuleMetadataReader(includeSystem: true);
             var filtered = new ModuleMetadataReader();
 
             Assert.NotNull(unfiltered.Read(assembly, assembly.Location, null, new ModuleMetadataReader()));
             Assert.Null(filtered.Read(assembly, assembly.Location, null, unfiltered));
+
+            var next = new ModuleMetadataReader();
+            Assert.Null(next.Read(assembly, assembly.Location, null, filtered));
+
+            var all = new ModuleMetadataReader(includeSystem: true);
+            Assert.NotNull(all.Read(assembly, assembly.Location, null, next));
         }
 
         [Fact]
@@ -358,16 +366,16 @@ namespace Exceptionless.Tests.Plugins {
 
             // Assert
             Assert.Empty(memoryAssembly.Location);
-            Assert.DoesNotContain(regular, m => m.Name == name.Name || m.Name == memoryName);
-            Assert.Contains(system, m => m.Name == typeof(object).Assembly.GetName().Name);
-            Assert.Contains(system, m => m.Name == linqAssembly);
-            Assert.DoesNotContain(all, m => m.Name == linqAssembly);
-            Assert.Contains(all, m => m.Name == name.Name && m.Version is "2.3.4.5");
-            Assert.Contains(all, m => m.Name == memoryName && m.Version is "1.2.3.4");
-            Assert.DoesNotContain(afterGenerated, m => m.Name == name.Name);
+            Assert.DoesNotContain(regular, m => String.Equals(m.Name, name.Name) || String.Equals(m.Name, memoryName));
+            Assert.Contains(system, m => String.Equals(m.Name, typeof(object).Assembly.GetName().Name));
+            Assert.Contains(system, m => String.Equals(m.Name, linqAssembly));
+            Assert.DoesNotContain(all, m => String.Equals(m.Name, linqAssembly));
+            Assert.Contains(all, m => String.Equals(m.Name, name.Name) && String.Equals(m.Version, "2.3.4.5"));
+            Assert.Contains(all, m => String.Equals(m.Name, memoryName) && String.Equals(m.Version, "1.2.3.4"));
+            Assert.DoesNotContain(afterGenerated, m => String.Equals(m.Name, name.Name));
             Assert.Null(unreadable);
-            Assert.DoesNotContain(remaining, m => m.Name == name.Name);
-            Assert.Contains(remaining, m => m.Name == memoryName && m.Version is "1.2.3.4");
+            Assert.DoesNotContain(remaining, m => String.Equals(m.Name, name.Name));
+            Assert.Contains(remaining, m => String.Equals(m.Name, memoryName) && String.Equals(m.Version, "1.2.3.4"));
         }
 
         [Fact]

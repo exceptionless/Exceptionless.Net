@@ -4,7 +4,9 @@ using System.Reflection;
 using Module = Exceptionless.Models.Data.Module;
 
 namespace Exceptionless.Utility {
-    // The cache can outlive an assembly's load context. Keep only strings and values here.
+    /// <summary>
+    /// Stores strings and values that can safely outlive the assembly's load context.
+    /// </summary>
     internal sealed class ModuleMetadata {
         private readonly string _name;
         private readonly string _version;
@@ -15,8 +17,7 @@ namespace Exceptionless.Utility {
         private readonly DateTime _createdDate;
         private readonly DateTime _modifiedDate;
 
-        public ModuleMetadata(Assembly assembly, AssemblyName name, string publicKeyToken, string path, Guid versionId) {
-            VersionId = versionId;
+        public ModuleMetadata(Assembly assembly, AssemblyName name, string publicKeyToken, string path) {
             _publicKeyToken = publicKeyToken;
             _name = name?.Name;
 
@@ -28,13 +29,13 @@ namespace Exceptionless.Utility {
                 _version = infoVersion ?? fileVersion ?? assemblyVersion;
 
             // Module.Data carries only versions that differ from the displayed version.
-            if (!String.IsNullOrEmpty(assemblyVersion) && assemblyVersion != _version)
+            if (!String.IsNullOrEmpty(assemblyVersion) && !String.Equals(assemblyVersion, _version, StringComparison.Ordinal))
                 _assemblyVersion = assemblyVersion;
 
-            if (!String.IsNullOrEmpty(infoVersion) && infoVersion != _version)
+            if (!String.IsNullOrEmpty(infoVersion) && !String.Equals(infoVersion, _version, StringComparison.Ordinal))
                 _productVersion = infoVersion;
 
-            if (!String.IsNullOrEmpty(fileVersion) && fileVersion != _version)
+            if (!String.IsNullOrEmpty(fileVersion) && !String.Equals(fileVersion, _version, StringComparison.Ordinal))
                 _fileVersion = fileVersion;
 
             if (!String.IsNullOrEmpty(path)) {
@@ -53,8 +54,9 @@ namespace Exceptionless.Utility {
             _modifiedDate = assembly.GetLastWriteTime().GetValueOrDefault();
         }
 
-        public Guid VersionId { get; }
-
+        /// <summary>
+        /// Creates a separate module and data dictionary for each event.
+        /// </summary>
         public Module CreateModule(bool isEntry) {
             var module = new Module {
                 Name = _name,

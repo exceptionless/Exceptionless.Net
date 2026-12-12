@@ -7,6 +7,9 @@ using Exceptionless.Extensions;
 using Exceptionless.Logging;
 
 namespace Exceptionless.Utility {
+    /// <summary>
+    /// Caches metadata and exclusions for one assembly scan without retaining assembly references.
+    /// </summary>
     internal sealed class ModuleMetadataReader {
         private static readonly string[] _msPublicKeyTokens = {
             "b77a5c561934e089",
@@ -14,14 +17,19 @@ namespace Exceptionless.Utility {
             "31bf3856ad364e35"
         };
 
-        private readonly Dictionary<string, ModuleMetadata> _metadata;
+        private readonly Dictionary<string, Entry> _metadata;
         private readonly bool _includeSystem;
 
         public ModuleMetadataReader(int capacity = 0, bool includeSystem = false) {
-            _metadata = new Dictionary<string, ModuleMetadata>(capacity, StringComparer.Ordinal);
+            _metadata = new Dictionary<string, Entry>(capacity, StringComparer.Ordinal);
             _includeSystem = includeSystem;
         }
 
+        public int FileCount => _metadata.Count;
+
+        /// <summary>
+        /// Reuses a file's metadata or exclusion only for the same module version and system filter.
+        /// </summary>
         public ModuleMetadata Read(Assembly assembly, string path, IExceptionlessLog log, ModuleMetadataReader previous) {
             Guid versionId = Guid.Empty;
             if (!String.IsNullOrEmpty(path)) {
@@ -34,23 +42,22 @@ namespace Exceptionless.Utility {
             }
 
             if (versionId != Guid.Empty) {
-                // Several load contexts can share one file. Only reuse a prior scan with the same filter.
                 if (_metadata.TryGetValue(path, out var current) && current.VersionId == versionId)
-                    return current;
+                    return current.Metadata;
 
                 if (previous._includeSystem == _includeSystem && previous._metadata.TryGetValue(path, out var cached) && cached.VersionId == versionId) {
                     _metadata[path] = cached;
-                    return cached;
+                    return cached.Metadata;
                 }
             }
 
             var name = assembly.GetAssemblyName();
             string publicKeyToken = name?.GetPublicKeyToken() is { Length: > 0 } token ? token.ToHex() : null;
+            bool excluded = false;
 
             if (!_includeSystem) {
                 try {
-                    if (_msPublicKeyTokens.Contains(publicKeyToken) || assembly.IsDefined(typeof(GeneratedCodeAttribute), inherit: false))
-                        return null;
+                    excluded = _msPublicKeyTokens.Contains(publicKeyToken) || assembly.IsDefined(typeof(GeneratedCodeAttribute), inherit: false);
                 }
                 catch (Exception ex) {
                     versionId = Guid.Empty;
@@ -58,12 +65,26 @@ namespace Exceptionless.Utility {
                 }
             }
 
-            var metadata = new ModuleMetadata(assembly, name, publicKeyToken, path, versionId);
+            var metadata = excluded ? null : new ModuleMetadata(assembly, name, publicKeyToken, path);
 
             if (versionId != Guid.Empty)
-                _metadata[path] = metadata;
+                _metadata[path] = new Entry(versionId, metadata);
 
             return metadata;
+        }
+
+        private sealed class Entry {
+            public Entry(Guid versionId, ModuleMetadata metadata) {
+                VersionId = versionId;
+                Metadata = metadata;
+            }
+
+            public Guid VersionId { get; }
+
+            /// <summary>
+            /// A null value means the filter excluded this version of the file.
+            /// </summary>
+            public ModuleMetadata Metadata { get; }
         }
     }
 }
