@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.Collections.Generic;
+using System.IO;
 using Exceptionless.Dependency;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
@@ -39,6 +40,23 @@ namespace Exceptionless.MessagePack.Tests {
             // Assert
             var result = Assert.IsType<EnvironmentInfo>(roundTripped.Data[Event.KnownDataKeys.EnvironmentInfo]);
             Assert.Equal("Arm64", result.Data["ProcessArchitecture"]);
+        }
+
+        [Fact]
+        public void ReplayPreservesStructuredDataAndLiteralStrings() {
+            const string marker = "\u001Eexceptionless:raw-json:{\"literal\":true}";
+            var original = new Event();
+            original.SetProperty("order", new { Total = 1.25m });
+            original.Data["literal"] = marker;
+            var serializer = Resolver.GetStorageSerializer();
+            using var stream = new MemoryStream();
+
+            serializer.Serialize(original, stream);
+            stream.Position = 0;
+            var replayed = serializer.Deserialize<Event>(stream);
+
+            Assert.Equal(marker, replayed.Data["literal"]);
+            Assert.Equal(1.25m, replayed.Data.GetValue<Dictionary<string, decimal>>("order")["total"]);
         }
 
         [Fact]

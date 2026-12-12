@@ -61,8 +61,9 @@ namespace Exceptionless.MessagePack {
                         writer.Write((string)item.Value);
                         break;
                     default:
-                        if (value.IsRawJson(item.Key) && item.Value is string rawJson) {
-                            writer.Write(RawJsonPrefix + rawJson);
+                        // Double the prefix on literal strings so replay can distinguish them from structured JSON.
+                        if (item.Value is string text && (value.IsRawJson(item.Key) || text.StartsWith(RawJsonPrefix, StringComparison.Ordinal))) {
+                            writer.Write(RawJsonPrefix + text);
                         } else {
                             options.Resolver.GetFormatter<object>()
                                 .Serialize(ref writer, item.Value, options);
@@ -146,10 +147,15 @@ namespace Exceptionless.MessagePack {
 #endif
                     default: {
                             var value = options.Resolver.GetFormatter<object>().Deserialize(ref reader, options);
-                            if (value is string rawJson && rawJson.StartsWith(RawJsonPrefix, StringComparison.Ordinal))
-                                dic.SetRawJson(key, rawJson.Substring(RawJsonPrefix.Length));
-                            else
+                            if (value is string text && text.StartsWith(RawJsonPrefix, StringComparison.Ordinal)) {
+                                string payload = text.Substring(RawJsonPrefix.Length);
+                                if (payload.StartsWith(RawJsonPrefix, StringComparison.Ordinal))
+                                    dic.Add(key, payload);
+                                else
+                                    dic.SetRawJson(key, payload);
+                            } else {
                                 dic.Add(key, value);
+                            }
                             break;
                         }
                 }
