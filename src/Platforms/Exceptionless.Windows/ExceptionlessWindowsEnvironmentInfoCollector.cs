@@ -11,6 +11,14 @@ namespace Exceptionless {
         public override EnvironmentInfo GetEnvironmentInfo() {
             EnvironmentInfo info = base.GetEnvironmentInfo();
             PopulateHandleInfo(info);
+#if WINFORMS
+            info.Data["OpenFormCount"] = System.Windows.Forms.Application.OpenForms.Count;
+#elif WPF
+            System.Windows.Application app = System.Windows.Application.Current;
+            // Error reporting can run on a worker thread or before the application starts.
+            if (app is not null && app.Dispatcher.CheckAccess())
+                info.Data["OpenWindowCount"] = app.Windows.Count;
+#endif
             return info;
         }
 

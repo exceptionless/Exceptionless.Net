@@ -25,21 +25,20 @@ namespace Exceptionless.Services {
         }
 
         public virtual EnvironmentInfo GetEnvironmentInfo() {
-            if (_environmentInfo != null) {
-                PopulateThreadInfo(_environmentInfo);
-                PopulateMemoryInfo(_environmentInfo);
-                return _environmentInfo;
+            EnvironmentInfo info = _environmentInfo;
+            if (info is null) {
+                info = new EnvironmentInfo();
+                PopulateApplicationInfo(info);
+                PopulateRuntimeInfo(info);
+                PopulateProcessInfo(info);
+                _environmentInfo = info;
             }
 
-            var info = new EnvironmentInfo();
-            PopulateApplicationInfo(info);
-            PopulateRuntimeInfo(info);
-            PopulateProcessInfo(info);
+            // Cache only the shared baseline. Collectors can add report-specific data to this copy.
+            info = info.Clone();
             PopulateThreadInfo(info);
             PopulateMemoryInfo(info);
-
-            _environmentInfo = info;
-            return _environmentInfo;
+            return info;
         }
 
         private void PopulateApplicationInfo(EnvironmentInfo info) {
