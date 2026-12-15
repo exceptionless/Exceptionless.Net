@@ -15,6 +15,7 @@ using Exceptionless.Utility;
 
 namespace Exceptionless.Services {
     public class DefaultEnvironmentInfoCollector : IEnvironmentInfoCollector {
+        private static readonly object _environmentInfoLock = new object();
         private static EnvironmentInfo _environmentInfo;
         protected ExceptionlessConfiguration Config { get; }
         protected IExceptionlessLog Log { get; }
@@ -31,13 +32,16 @@ namespace Exceptionless.Services {
 
         public virtual EnvironmentInfo GetEnvironmentInfo() {
             using Process? process = GetCurrentProcess();
-            EnvironmentInfo info = Volatile.Read(ref _environmentInfo);
-            if (info is null) {
-                info = new EnvironmentInfo();
-                PopulateApplicationInfo(info);
-                PopulateRuntimeInfo(info);
-                PopulateProcessInfo(info, process);
-                info = Interlocked.CompareExchange(ref _environmentInfo, info, null) ?? info;
+            EnvironmentInfo info;
+            lock (_environmentInfoLock) {
+                info = _environmentInfo;
+                if (info is null) {
+                    info = new EnvironmentInfo();
+                    PopulateApplicationInfo(info);
+                    PopulateRuntimeInfo(info);
+                    PopulateProcessInfo(info, process);
+                    _environmentInfo = info;
+                }
             }
 
             // Queued events retain this object, so take the snapshot before adding per-report values.
