@@ -127,10 +127,15 @@ namespace Exceptionless.Services {
             }
         }
 
+        /// <summary>
+        /// Gets the number of private bytes committed to this process.
+        /// </summary>
+        protected virtual long GetProcessMemorySize(Process process) => process.PrivateMemorySize64;
+
         private void PopulateMemoryInfo(EnvironmentInfo info, Process? process) {
             try {
                 if (process is not null)
-                    info.ProcessMemorySize = process.PrivateMemorySize64;
+                    info.ProcessMemorySize = GetProcessMemorySize(process);
             } catch (Exception ex) {
                 Log.FormattedWarn(typeof(DefaultEnvironmentInfoCollector), "Unable to get process memory size. Error message: {0}", ex.Message);
             }
