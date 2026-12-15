@@ -19,26 +19,53 @@ namespace Exceptionless.Services {
         protected ExceptionlessConfiguration Config { get; }
         protected IExceptionlessLog Log { get; }
 
+        /// <summary>
+        /// Override this to isolate report-specific data from the cached environment and earlier reports.
+        /// </summary>
+        protected virtual bool RequiresEnvironmentInfoSnapshot => false;
+
         public DefaultEnvironmentInfoCollector(ExceptionlessConfiguration config, IExceptionlessLog log) {
             Config = config;
             Log = log;
         }
 
         public virtual EnvironmentInfo GetEnvironmentInfo() {
-            EnvironmentInfo info = _environmentInfo;
+            using Process? process = GetCurrentProcess();
+            EnvironmentInfo info = Volatile.Read(ref _environmentInfo);
             if (info is null) {
                 info = new EnvironmentInfo();
                 PopulateApplicationInfo(info);
                 PopulateRuntimeInfo(info);
-                PopulateProcessInfo(info);
-                _environmentInfo = info;
+                PopulateProcessInfo(info, process);
+                info = Interlocked.CompareExchange(ref _environmentInfo, info, null) ?? info;
             }
 
-            // Cache only the shared baseline. Collectors can add report-specific data to this copy.
-            info = info.Clone();
+            // Queued events retain this object, so take the snapshot before adding per-report values.
+            if (RequiresEnvironmentInfoSnapshot)
+                info = info.Clone();
+
             PopulateThreadInfo(info);
-            PopulateMemoryInfo(info);
+            PopulateMemoryInfo(info, process);
+            if (process is not null)
+                PopulateAdditionalInfo(info, process);
+
             return info;
+        }
+
+        /// <summary>
+        /// Populates platform-specific environment information for this report.
+        /// </summary>
+        /// <param name="info">The environment information for the event.</param>
+        /// <param name="process">The caller owns this process. Do not dispose it or retain it after this call.</param>
+        protected virtual void PopulateAdditionalInfo(EnvironmentInfo info, Process process) { }
+
+        private Process? GetCurrentProcess() {
+            try {
+                return Process.GetCurrentProcess();
+            } catch (Exception ex) {
+                Log.FormattedWarn(typeof(DefaultEnvironmentInfoCollector), "Unable to get current process. Error message: {0}", ex.Message);
+                return null;
+            }
         }
 
         private void PopulateApplicationInfo(EnvironmentInfo info) {
@@ -59,7 +86,7 @@ namespace Exceptionless.Services {
             }
         }
 
-        private void PopulateProcessInfo(EnvironmentInfo info) {
+        private void PopulateProcessInfo(EnvironmentInfo info, Process? process) {
             try {
                 info.ProcessorCount = Environment.ProcessorCount;
             } catch (Exception ex) {
@@ -67,7 +94,7 @@ namespace Exceptionless.Services {
             }
 
             try {
-                using (Process process = Process.GetCurrentProcess()) {
+                if (process is not null) {
                     info.ProcessName = process.ProcessName;
                     info.ProcessId = process.Id.ToString(NumberFormatInfo.InvariantInfo);
                 }
@@ -96,11 +123,10 @@ namespace Exceptionless.Services {
             }
         }
 
-        private void PopulateMemoryInfo(EnvironmentInfo info) {
+        private void PopulateMemoryInfo(EnvironmentInfo info, Process? process) {
             try {
-                using (Process process = Process.GetCurrentProcess()) {
+                if (process is not null)
                     info.ProcessMemorySize = process.PrivateMemorySize64;
-                }
             } catch (Exception ex) {
                 Log.FormattedWarn(typeof(DefaultEnvironmentInfoCollector), "Unable to get process memory size. Error message: {0}", ex.Message);
             }

@@ -6,34 +6,32 @@ using Exceptionless.Services;
 
 namespace Exceptionless {
     public class ExceptionlessWindowsEnvironmentInfoCollector : DefaultEnvironmentInfoCollector {
+        protected override bool RequiresEnvironmentInfoSnapshot => true;
+
         public ExceptionlessWindowsEnvironmentInfoCollector(ExceptionlessConfiguration config, IExceptionlessLog log) : base(config, log) { }
 
-        public override EnvironmentInfo GetEnvironmentInfo() {
-            EnvironmentInfo info = base.GetEnvironmentInfo();
-            PopulateHandleInfo(info);
-#if WINFORMS
-            info.Data["OpenFormCount"] = System.Windows.Forms.Application.OpenForms.Count;
-#elif WPF
-            System.Windows.Application app = System.Windows.Application.Current;
-            // Error reporting can run on a worker thread or before the application starts.
-            if (app is not null && app.Dispatcher.CheckAccess())
-                info.Data["OpenWindowCount"] = app.Windows.Count;
-#endif
-            return info;
-        }
-
-        private void PopulateHandleInfo(EnvironmentInfo info) {
+        protected override void PopulateAdditionalInfo(EnvironmentInfo info, Process process) {
             try {
-                using (Process currentProcess = Process.GetCurrentProcess()) {
-                    info.Data["Handles"] = currentProcess.HandleCount;
-                    info.Data["UserObjects"] = User32NativeMethods.GetGuiResources(currentProcess.Handle, (int)User32NativeMethods.UIFlags.UserObjectCount);
-                    info.Data["GDIObjects"] = User32NativeMethods.GetGuiResources(currentProcess.Handle, (int)User32NativeMethods.UIFlags.GDIObjectCount);
-                    info.Data["UserObjectsPeak"] = User32NativeMethods.GetGuiResources(currentProcess.Handle, (int)User32NativeMethods.UIFlags.UserObjectsPeakCount);
-                    info.Data["GDIObjectsPeak"] = User32NativeMethods.GetGuiResources(currentProcess.Handle, (int)User32NativeMethods.UIFlags.GDIObjectsPeakCount);
-                }
-            }
-            catch (Exception ex) {
+                info.Data["Handles"] = process.HandleCount;
+                info.Data["UserObjects"] = User32NativeMethods.GetGuiResources(process.Handle, (int)User32NativeMethods.UIFlags.UserObjectCount);
+                info.Data["GDIObjects"] = User32NativeMethods.GetGuiResources(process.Handle, (int)User32NativeMethods.UIFlags.GDIObjectCount);
+                info.Data["UserObjectsPeak"] = User32NativeMethods.GetGuiResources(process.Handle, (int)User32NativeMethods.UIFlags.UserObjectsPeakCount);
+                info.Data["GDIObjectsPeak"] = User32NativeMethods.GetGuiResources(process.Handle, (int)User32NativeMethods.UIFlags.GDIObjectsPeakCount);
+            } catch (Exception ex) {
                 Log.FormattedWarn(typeof(ExceptionlessWindowsEnvironmentInfoCollector), "Unable to get process handles, User objects, or GDI objects. Error message: {0}", ex.Message);
+            }
+
+            try {
+#if WINFORMS
+                info.Data["OpenFormCount"] = System.Windows.Forms.Application.OpenForms.Count;
+#elif WPF
+                // Never wait for the dispatcher while reporting a background error.
+                System.Windows.Application app = System.Windows.Application.Current;
+                if (app is not null && app.Dispatcher.CheckAccess())
+                    info.Data["OpenWindowCount"] = app.Windows.Count;
+#endif
+            } catch (Exception ex) {
+                Log.FormattedWarn(typeof(ExceptionlessWindowsEnvironmentInfoCollector), "Unable to get the open window count. Error message: {0}", ex.Message);
             }
         }
 
