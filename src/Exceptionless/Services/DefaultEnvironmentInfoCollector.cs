@@ -15,62 +15,43 @@ using Exceptionless.Utility;
 
 namespace Exceptionless.Services {
     public class DefaultEnvironmentInfoCollector : IEnvironmentInfoCollector {
-        private static readonly object _environmentInfoLock = new object();
         private static EnvironmentInfo _environmentInfo;
         protected ExceptionlessConfiguration Config { get; }
         protected IExceptionlessLog Log { get; }
-
-        /// <summary>
-        /// Override this to isolate report-specific data from the cached environment and earlier reports.
-        /// </summary>
-        protected virtual bool RequiresEnvironmentInfoSnapshot => false;
 
         public DefaultEnvironmentInfoCollector(ExceptionlessConfiguration config, IExceptionlessLog log) {
             Config = config;
             Log = log;
         }
 
+        /// <summary>
+        /// Override to isolate per-report values from the cached environment and earlier reports.
+        /// </summary>
+        protected virtual bool RequiresEnvironmentInfoSnapshot => false;
+
         public virtual EnvironmentInfo GetEnvironmentInfo() {
-            using Process? process = GetCurrentProcess();
-            EnvironmentInfo info;
-            lock (_environmentInfoLock) {
-                info = _environmentInfo;
-                if (info is null) {
-                    info = new EnvironmentInfo();
-                    PopulateApplicationInfo(info);
-                    PopulateRuntimeInfo(info);
-                    PopulateProcessInfo(info, process);
-                    _environmentInfo = info;
-                }
+            EnvironmentInfo info = Volatile.Read(ref _environmentInfo);
+            if (info is null) {
+                info = new EnvironmentInfo();
+                PopulateApplicationInfo(info);
+                PopulateRuntimeInfo(info);
+                PopulateProcessInfo(info);
+                info = Interlocked.CompareExchange(ref _environmentInfo, info, null) ?? info;
             }
 
-            // Queued events retain this object, so take the snapshot before adding per-report values.
             if (RequiresEnvironmentInfoSnapshot)
                 info = info.Clone();
 
             PopulateThreadInfo(info);
-            PopulateMemoryInfo(info, process);
-            if (process is not null)
-                PopulateAdditionalInfo(info, process);
-
+            PopulateMemoryInfo(info);
+            PopulateAdditionalInfo(info);
             return info;
         }
 
         /// <summary>
         /// Populates platform-specific environment information for this report.
         /// </summary>
-        /// <param name="info">The environment information for the event.</param>
-        /// <param name="process">The caller owns this process. Do not dispose it or retain it after this call.</param>
-        protected virtual void PopulateAdditionalInfo(EnvironmentInfo info, Process process) { }
-
-        private Process? GetCurrentProcess() {
-            try {
-                return Process.GetCurrentProcess();
-            } catch (Exception ex) {
-                Log.FormattedWarn(typeof(DefaultEnvironmentInfoCollector), "Unable to get current process. Error message: {0}", ex.Message);
-                return null;
-            }
-        }
+        protected virtual void PopulateAdditionalInfo(EnvironmentInfo info) { }
 
         private void PopulateApplicationInfo(EnvironmentInfo info) {
             try {
@@ -90,7 +71,7 @@ namespace Exceptionless.Services {
             }
         }
 
-        private void PopulateProcessInfo(EnvironmentInfo info, Process? process) {
+        private void PopulateProcessInfo(EnvironmentInfo info) {
             try {
                 info.ProcessorCount = Environment.ProcessorCount;
             } catch (Exception ex) {
@@ -98,7 +79,7 @@ namespace Exceptionless.Services {
             }
 
             try {
-                if (process is not null) {
+                using (Process process = Process.GetCurrentProcess()) {
                     info.ProcessName = process.ProcessName;
                     info.ProcessId = process.Id.ToString(NumberFormatInfo.InvariantInfo);
                 }
@@ -127,15 +108,11 @@ namespace Exceptionless.Services {
             }
         }
 
-        /// <summary>
-        /// Gets the number of private bytes committed to this process.
-        /// </summary>
-        protected virtual long GetProcessMemorySize(Process process) => process.PrivateMemorySize64;
-
-        private void PopulateMemoryInfo(EnvironmentInfo info, Process? process) {
+        private void PopulateMemoryInfo(EnvironmentInfo info) {
             try {
-                if (process is not null)
-                    info.ProcessMemorySize = GetProcessMemorySize(process);
+                using (Process process = Process.GetCurrentProcess()) {
+                    info.ProcessMemorySize = process.PrivateMemorySize64;
+                }
             } catch (Exception ex) {
                 Log.FormattedWarn(typeof(DefaultEnvironmentInfoCollector), "Unable to get process memory size. Error message: {0}", ex.Message);
             }

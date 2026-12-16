@@ -103,7 +103,7 @@ namespace Exceptionless.Models.Data {
 
         internal EnvironmentInfo Clone() {
             EnvironmentInfo copy = (EnvironmentInfo)MemberwiseClone();
-            copy.Data = new DataDictionary(Data);
+            copy.Data = Data != null ? new DataDictionary(Data) : new DataDictionary();
             return copy;
         }
 

@@ -1,91 +1,56 @@
 ﻿using System;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using Exceptionless.Logging;
 using Exceptionless.Models.Data;
 using Exceptionless.Services;
 
 namespace Exceptionless {
     public class ExceptionlessWindowsEnvironmentInfoCollector : DefaultEnvironmentInfoCollector {
-        protected override bool RequiresEnvironmentInfoSnapshot => true;
-
         public ExceptionlessWindowsEnvironmentInfoCollector(ExceptionlessConfiguration config, IExceptionlessLog log) : base(config, log) { }
 
-        // Reading PrivateMemorySize64 or HandleCount can trigger a system-wide process query on Windows.
-        protected override long GetProcessMemorySize(Process process) {
-            return NativeMethods.GetPrivateBytes() ?? base.GetProcessMemorySize(process);
-        }
+        protected override bool RequiresEnvironmentInfoSnapshot => true;
 
-        protected override void PopulateAdditionalInfo(EnvironmentInfo info, Process process) {
-            try {
-                info.Data["Handles"] = NativeMethods.GetHandleCount() ?? process.HandleCount;
-                if (NativeMethods.CurrentProcess is IntPtr handle) {
-                    info.Data["UserObjects"] = NativeMethods.GetGuiResources(handle, (int)NativeMethods.UIFlags.UserObjectCount);
-                    info.Data["GDIObjects"] = NativeMethods.GetGuiResources(handle, (int)NativeMethods.UIFlags.GDIObjectCount);
-                    info.Data["UserObjectsPeak"] = NativeMethods.GetGuiResources(handle, (int)NativeMethods.UIFlags.UserObjectsPeakCount);
-                    info.Data["GDIObjectsPeak"] = NativeMethods.GetGuiResources(handle, (int)NativeMethods.UIFlags.GDIObjectsPeakCount);
-                }
-            } catch (Exception ex) {
-                Log.FormattedWarn(typeof(ExceptionlessWindowsEnvironmentInfoCollector), "Unable to get process handles, User objects, or GDI objects. Error message: {0}", ex.Message);
-            }
+        protected override void PopulateAdditionalInfo(EnvironmentInfo info) {
+            PopulateHandleInfo(info);
 
             try {
-#if WINFORMS
-                info.Data["OpenFormCount"] = System.Windows.Forms.Application.OpenForms.Count;
-#elif WPF
-                // Never wait for the dispatcher while reporting a background error.
-                System.Windows.Application app = System.Windows.Application.Current;
-                if (app is not null && app.Dispatcher.CheckAccess())
-                    info.Data["OpenWindowCount"] = app.Windows.Count;
-#endif
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                    PopulateWindowCount(info);
             } catch (Exception ex) {
                 Log.FormattedWarn(typeof(ExceptionlessWindowsEnvironmentInfoCollector), "Unable to get the open window count. Error message: {0}", ex.Message);
             }
         }
 
-        private static class NativeMethods {
-            // The Windows pseudo handle stays valid without opening or closing a handle for each report.
-            public static readonly IntPtr? CurrentProcess = Environment.OSVersion.Platform is PlatformID.Win32NT ? GetCurrentProcess() : null;
-            private static readonly uint _memoryCountersSize = (uint)Marshal.SizeOf<ProcessMemoryCountersEx>();
+        // Resolve desktop assemblies inside the caller's try block, even when the runtime is missing.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PopulateWindowCount(EnvironmentInfo info) {
+#if WINFORMS
+            info.Data["OpenFormCount"] = System.Windows.Forms.Application.OpenForms.Count;
+#elif WPF
+            // Never wait for the dispatcher while reporting a background error.
+            System.Windows.Application app = System.Windows.Application.Current;
+            if (app?.Dispatcher?.CheckAccess() == true)
+                info.Data["OpenWindowCount"] = app.Windows.Count;
+#endif
+        }
 
-            public static long? GetPrivateBytes() {
-                if (CurrentProcess is IntPtr handle && GetProcessMemoryInfo(handle, out ProcessMemoryCountersEx counters, _memoryCountersSize))
-                    return (long)counters.PrivateUsage;
-
-                return null;
+        private void PopulateHandleInfo(EnvironmentInfo info) {
+            try {
+                using (Process currentProcess = Process.GetCurrentProcess()) {
+                    info.Data["Handles"] = currentProcess.HandleCount;
+                    info.Data["UserObjects"] = User32NativeMethods.GetGuiResources(currentProcess.Handle, (int)User32NativeMethods.UIFlags.UserObjectCount);
+                    info.Data["GDIObjects"] = User32NativeMethods.GetGuiResources(currentProcess.Handle, (int)User32NativeMethods.UIFlags.GDIObjectCount);
+                    info.Data["UserObjectsPeak"] = User32NativeMethods.GetGuiResources(currentProcess.Handle, (int)User32NativeMethods.UIFlags.UserObjectsPeakCount);
+                    info.Data["GDIObjectsPeak"] = User32NativeMethods.GetGuiResources(currentProcess.Handle, (int)User32NativeMethods.UIFlags.GDIObjectsPeakCount);
+                }
             }
-
-            public static int? GetHandleCount() {
-                if (CurrentProcess is IntPtr handle && GetProcessHandleCount(handle, out uint count))
-                    return (int)count;
-
-                return null;
+            catch (Exception ex) {
+                Log.FormattedWarn(typeof(ExceptionlessWindowsEnvironmentInfoCollector), "Unable to get process handles, User objects, or GDI objects. Error message: {0}", ex.Message);
             }
+        }
 
-            [DllImport("Kernel32.dll")]
-            private static extern IntPtr GetCurrentProcess();
-
-            [DllImport("Kernel32.dll")]
-            private static extern bool GetProcessHandleCount(IntPtr process, out uint count);
-
-            [DllImport("Psapi.dll")]
-            private static extern bool GetProcessMemoryInfo(IntPtr process, out ProcessMemoryCountersEx counters, uint size);
-
-            [StructLayout(LayoutKind.Sequential)]
-            private struct ProcessMemoryCountersEx {
-                public uint Size;
-                public uint PageFaultCount;
-                public nuint PeakWorkingSetSize;
-                public nuint WorkingSetSize;
-                public nuint QuotaPeakPagedPoolUsage;
-                public nuint QuotaPagedPoolUsage;
-                public nuint QuotaPeakNonPagedPoolUsage;
-                public nuint QuotaNonPagedPoolUsage;
-                public nuint PagefileUsage;
-                public nuint PeakPagefileUsage;
-                public nuint PrivateUsage;
-            }
-
+        private static class User32NativeMethods {
             #region User32
 
             /// <summary>
@@ -98,7 +63,7 @@ namespace Exceptionless {
             /// <param name="hProcess"></param>
             /// <param name="uiFlags"></param>
             /// <returns></returns>
-            [DllImport("User32.dll")]
+            [System.Runtime.InteropServices.DllImport("User32.dll")]
             public static extern int GetGuiResources(IntPtr hProcess, uint uiFlags);
 
             #endregion
