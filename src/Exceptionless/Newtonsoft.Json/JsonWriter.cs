@@ -466,9 +466,17 @@ namespace Exceptionless.Json
         }
         
         /// <summary>
-        /// CUSTOM: Return two if the property an be written.
+        /// CUSTOM: Return true if the property can be written.
         /// </summary>
         public virtual bool ShouldWriteProperty(string name) 
+        {
+            return true;
+        }
+
+        /// <summary>
+        /// CUSTOM: Return true if the property can be written.
+        /// </summary>
+        public virtual bool ShouldWriteProperty(Serialization.JsonProperty property)
         {
             return true;
         }

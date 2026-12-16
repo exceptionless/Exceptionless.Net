@@ -130,7 +130,7 @@ namespace Exceptionless.Models {
             string value = GetString(name, @default);
 
             if (String.IsNullOrEmpty(value))
-                return new List<string>();
+                return Array.Empty<string>();
 
             string[] values = value.Split(new[] { ",", ";", Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries);
 

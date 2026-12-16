@@ -208,7 +208,8 @@ namespace Exceptionless {
                 _lastReferenceIdManager.Value.SetLast(ev.ReferenceId);
             }
 
-            OnSubmittedEvent(new EventSubmittedEventArgs(this, ev, pluginContextData));
+            if (SubmittedEvent != null)
+                OnSubmittedEvent(new EventSubmittedEventArgs(this, ev, pluginContextData));
         }
 
         /// <summary>Creates a new instance of <see cref="Event" />.</summary>
@@ -235,6 +236,9 @@ namespace Exceptionless {
         public event EventHandler<EventSubmittingEventArgs> SubmittingEvent;
 
         protected internal bool OnSubmittingEvent(Event ev, ContextData pluginContextData) {
+            if (SubmittingEvent == null)
+                return true;
+
             var args = new EventSubmittingEventArgs(this, ev, pluginContextData);
             OnSubmittingEvent(args);
             return !args.Cancel;
@@ -245,13 +249,14 @@ namespace Exceptionless {
         /// </summary>
         /// <param name="e">The <see cref="EventSubmittingEventArgs" /> instance containing the event data.</param>
         protected internal void OnSubmittingEvent(EventSubmittingEventArgs e) {
-            if (SubmittingEvent == null)
+            var submittingEvent = SubmittingEvent;
+            if (submittingEvent == null)
                 return;
 
-            var handlers = SubmittingEvent.GetInvocationList();
-            foreach (var handler in handlers) {
+            var handlers = submittingEvent.GetInvocationList();
+            for (int i = 0; i < handlers.Length; i++) {
                 try {
-                    handler.DynamicInvoke(this, e);
+                    ((EventHandler<EventSubmittingEventArgs>)handlers[i])(this, e);
                     if (e.Cancel)
                         return;
                 } catch (Exception ex) {
@@ -270,13 +275,14 @@ namespace Exceptionless {
         /// </summary>
         /// <param name="e">The <see cref="EventSubmittedEventArgs" /> instance containing the event data.</param>
         protected internal void OnSubmittedEvent(EventSubmittedEventArgs e) {
-            if (SubmittedEvent == null)
+            var submittedEvent = SubmittedEvent;
+            if (submittedEvent == null)
                 return;
 
-            var handlers = SubmittedEvent.GetInvocationList();
-            foreach (var handler in handlers) {
+            var handlers = submittedEvent.GetInvocationList();
+            for (int i = 0; i < handlers.Length; i++) {
                 try {
-                    handler.DynamicInvoke(this, e);
+                    ((EventHandler<EventSubmittedEventArgs>)handlers[i])(this, e);
                 } catch (Exception ex) {
                     _log.Value.FormattedError(typeof(ExceptionlessClient), ex, "Error while invoking SubmittedEvent handler: {0}", ex.Message);
                 }

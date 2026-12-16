@@ -1,12 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
-using System.Text.RegularExpressions;
 
 namespace Exceptionless.Storage {
     public class InMemoryObjectStorage : IObjectStorage {
-        private readonly Dictionary<string, Tuple<ObjectInfo, object>> _storage = new Dictionary<string, Tuple<ObjectInfo, object>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, StorageEntry> _storage = new Dictionary<string, StorageEntry>(StringComparer.OrdinalIgnoreCase);
+        private readonly LinkedList<string> _insertionOrder = new LinkedList<string>();
         private readonly object _lock = new object();
 
         public InMemoryObjectStorage() : this(1000) {}
@@ -18,7 +17,10 @@ namespace Exceptionless.Storage {
         public long MaxObjects { get; set; }
 
         public int Count {
-            get { return _storage.Count; }
+            get {
+                lock (_lock)
+                    return _storage.Count;
+            }
         }
 
         public T GetObject<T>(string path) where T : class {
@@ -29,16 +31,18 @@ namespace Exceptionless.Storage {
                 if (!_storage.TryGetValue(path, out var value))
                     throw new FileNotFoundException();
 
-                return value.Item2 as T;
+                return value.Value as T;
             }
         }
 
         public ObjectInfo GetObjectInfo(string path) {
-            return _storage.TryGetValue(path, out var value) ? value.Item1 : null;
+            lock (_lock)
+                return _storage.TryGetValue(path, out var value) ? value.Info : null;
         }
 
         public bool Exists(string path) {
-            return _storage.ContainsKey(path);
+            lock (_lock)
+                return _storage.ContainsKey(path);
         }
 
         public bool SaveObject<T>(string path, T value) where T : class {
@@ -46,14 +50,30 @@ namespace Exceptionless.Storage {
                 throw new ArgumentNullException(nameof(path));
 
             lock (_lock) {
-                _storage[path] = Tuple.Create(new ObjectInfo {
-                    Created = DateTime.Now,
-                    Modified = DateTime.Now,
-                    Path = path
-                }, (object)value);
+                DateTime now = DateTime.Now;
+                if (_storage.TryGetValue(path, out var existing)) {
+                    _insertionOrder.Remove(existing.OrderNode);
+                    _insertionOrder.AddLast(existing.OrderNode);
+                    existing.Info = new ObjectInfo {
+                        Created = now,
+                        Modified = now,
+                        Path = path
+                    };
+                    existing.Value = value;
+                } else {
+                    var node = _insertionOrder.AddLast(path);
+                    _storage[path] = new StorageEntry(new ObjectInfo {
+                        Created = now,
+                        Modified = now,
+                        Path = path
+                    }, value, node);
 
-                if (_storage.Count > MaxObjects)
-                    _storage.Remove(_storage.OrderBy(kvp => kvp.Value.Item1.Created).First().Key);
+                    while (_storage.Count > MaxObjects && _insertionOrder.First != null) {
+                        string oldestKey = _insertionOrder.First.Value;
+                        _insertionOrder.RemoveFirst();
+                        _storage.Remove(oldestKey);
+                    }
+                }
             }
 
             return true;
@@ -66,13 +86,17 @@ namespace Exceptionless.Storage {
                 throw new ArgumentNullException(nameof(newpath));
 
             lock (_lock) {
-                if (!_storage.ContainsKey(oldpath))
+                if (!_storage.TryGetValue(oldpath, out var entry))
                     return false;
 
-                _storage[newpath] = _storage[oldpath];
-                _storage[newpath].Item1.Path = newpath;
-                _storage[newpath].Item1.Modified = DateTime.Now;
+                if (_storage.TryGetValue(newpath, out var overwritten) && !ReferenceEquals(overwritten, entry))
+                    _insertionOrder.Remove(overwritten.OrderNode);
+
                 _storage.Remove(oldpath);
+                entry.Info.Path = newpath;
+                entry.Info.Modified = DateTime.Now;
+                entry.OrderNode.Value = newpath;
+                _storage[newpath] = entry;
             }
 
             return true;
@@ -83,10 +107,11 @@ namespace Exceptionless.Storage {
                 throw new ArgumentNullException(nameof(path));
 
             lock (_lock) {
-                if (!_storage.ContainsKey(path))
+                if (!_storage.TryGetValue(path, out var entry))
                     return false;
 
                 _storage.Remove(path);
+                _insertionOrder.Remove(entry.OrderNode);
             }
 
             return true;
@@ -95,17 +120,74 @@ namespace Exceptionless.Storage {
         public IEnumerable<ObjectInfo> GetObjectList(string searchPattern = null, int? limit = null, DateTime? maxCreatedDate = null) {
             if (searchPattern == null)
                 searchPattern = "*";
-            if (!maxCreatedDate.HasValue)
-                maxCreatedDate = DateTime.MaxValue;
 
-            var regex = new Regex("^" + Regex.Escape(searchPattern).Replace("\\*", ".*?") + "$");
-            lock (_lock)
-                return _storage.Keys.Where(k => regex.IsMatch(k)).Select(k => _storage[k].Item1).Where(f => f.Created <= maxCreatedDate).Take(limit ?? Int32.MaxValue).ToList();
+            DateTime maxDate = maxCreatedDate ?? DateTime.MaxValue;
+            int maxCount = limit ?? Int32.MaxValue;
+            if (maxCount <= 0)
+                return new List<ObjectInfo>();
+
+            var result = new List<ObjectInfo>();
+            lock (_lock) {
+                foreach (var kvp in _storage) {
+                    var info = kvp.Value.Info;
+                    if (info.Created <= maxDate && IsWildcardMatch(kvp.Key, searchPattern)) {
+                        result.Add(info);
+                        if (result.Count == maxCount)
+                            break;
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static bool IsWildcardMatch(string input, string pattern) {
+            if (pattern == "*")
+                return true;
+
+            int inputIndex = 0;
+            int patternIndex = 0;
+            int starIndex = -1;
+            int matchIndex = 0;
+
+            while (inputIndex < input.Length) {
+                if (patternIndex < pattern.Length && pattern[patternIndex] == '*') {
+                    starIndex = patternIndex++;
+                    matchIndex = inputIndex;
+                } else if (patternIndex < pattern.Length && input[inputIndex] == pattern[patternIndex]) {
+                    inputIndex++;
+                    patternIndex++;
+                } else if (starIndex != -1) {
+                    patternIndex = starIndex + 1;
+                    inputIndex = ++matchIndex;
+                } else {
+                    return false;
+                }
+            }
+
+            while (patternIndex < pattern.Length && pattern[patternIndex] == '*')
+                patternIndex++;
+
+            return patternIndex == pattern.Length;
         }
 
         public void Dispose() {
-            if (_storage != null)
+            lock (_lock) {
                 _storage.Clear();
+                _insertionOrder.Clear();
+            }
+        }
+
+        private sealed class StorageEntry {
+            public StorageEntry(ObjectInfo info, object value, LinkedListNode<string> orderNode) {
+                Info = info;
+                Value = value;
+                OrderNode = orderNode;
+            }
+
+            public ObjectInfo Info { get; set; }
+            public object Value { get; set; }
+            public LinkedListNode<string> OrderNode { get; }
         }
     }
 }
