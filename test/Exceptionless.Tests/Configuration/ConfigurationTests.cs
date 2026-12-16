@@ -18,11 +18,6 @@ using Xunit;
 [assembly: ExceptionlessSetting("testing", "configuration")]
 namespace Exceptionless.Tests.Configuration {
     public class ConfigurationTests {
-        private readonly TestOutputWriter _writer;
-        public ConfigurationTests(ITestOutputHelper output) {
-            _writer = new TestOutputWriter(output);
-        }
-
         [Fact]
         public void CanConfigureApiKeyFromClientConstructor() {
             var client = new ExceptionlessClient("LhhP1C9gijpSKCslHHCvwdSIz298twx271nTest");
@@ -166,7 +161,7 @@ namespace Exceptionless.Tests.Configuration {
 
         [Fact]
         public void CanGetLogSettingsMultithreaded() {
-            var settings = new SettingsDictionary {
+            SettingsDictionary settings = new SettingsDictionary {
                 { "@@log:*", "Info" },
                 { "@@log:Source1", "Trace" },
                 { "@@log:Source2", "Debug" },
@@ -174,15 +169,11 @@ namespace Exceptionless.Tests.Configuration {
                 { "@@log:Source4", "Info" }
             };
 
-            var result = Parallel.For(0, 100, index => {
-                var level = settings.GetMinLogLevel("Source1");
-                _writer.WriteLine("Source1 log level: {0}", level);
+            Parallel.For(0, 100, _ => {
+                Assert.Equal(LogLevel.Trace, settings.GetMinLogLevel("Source1"));
             });
-
-            while (!result.IsCompleted)
-                Thread.Yield();
         }
-        
+
         [Fact]
         public void LogLevels_GetMinLogLevel_Settings_Order() {
             var settings = new SettingsDictionary {{"@@log:", "Info"}, {"@@log:*", "Debug"}};
