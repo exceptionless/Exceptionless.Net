@@ -5,13 +5,15 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-#if NET10_0
+#if NET10_0_OR_GREATER
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 #endif
+using System.Security;
 using System.Threading.Tasks;
 using Exceptionless.Dependency;
 using Exceptionless.Extensions;
+using Exceptionless.Logging;
 using Exceptionless.Plugins;
 using Exceptionless.Plugins.Default;
 using Exceptionless.Models;
@@ -24,7 +26,7 @@ namespace Exceptionless.Tests.Plugins {
     public class ErrorPluginTests : PluginTestBase {
         public ErrorPluginTests(ITestOutputHelper output) : base(output) { }
 
-#if NET10_0
+#if NET10_0_OR_GREATER
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -43,8 +45,7 @@ namespace Exceptionless.Tests.Plugins {
                         // Act
                         capturedEvent = VerifyModuleMappings(
                             directory.FullName, loadSameFile, generation, out outerContext, out innerContext);
-                    }
-                    finally {
+                    } finally {
                         for (int i = 0; i < 10 && (outerContext?.IsAlive is true || innerContext?.IsAlive is true); i++) {
                             GC.Collect();
                             GC.WaitForPendingFinalizers();
@@ -57,8 +58,7 @@ namespace Exceptionless.Tests.Plugins {
 
                     GC.KeepAlive(capturedEvent);
                 }
-            }
-            finally {
+            } finally {
                 directory.Delete(recursive: true);
             }
         }
@@ -114,7 +114,7 @@ namespace Exceptionless.Tests.Plugins {
             // Act and assert
             Parallel.For(0, 32, i => {
                 var scan = new ModuleMetadataReader();
-                bool useOriginal = i % 2 == 0;
+                bool useOriginal = i % 2 is 0;
                 var loaded = useOriginal ? original : replacement;
 
                 var metadata = scan.Read(loaded, path, null, previous);
@@ -190,21 +190,236 @@ namespace Exceptionless.Tests.Plugins {
 
             // Assert
             Assert.Empty(memoryAssembly.Location);
-            Assert.DoesNotContain(regular, m => String.Equals(m.Name, name.Name) || String.Equals(m.Name, memoryName));
+            Assert.DoesNotContain(regular, m => String.Equals(m.Name, name.Name, StringComparison.Ordinal) || String.Equals(m.Name, memoryName, StringComparison.Ordinal));
 
-            Assert.Contains(system, m => String.Equals(m.Name, typeof(object).Assembly.GetName().Name));
-            Assert.Contains(system, m => String.Equals(m.Name, linqAssembly));
+            Assert.Contains(system, m => String.Equals(m.Name, typeof(object).Assembly.GetName().Name, StringComparison.Ordinal));
+            Assert.Contains(system, m => String.Equals(m.Name, linqAssembly, StringComparison.Ordinal));
 
-            Assert.DoesNotContain(all, m => String.Equals(m.Name, linqAssembly));
-            Assert.Contains(all, m => String.Equals(m.Name, name.Name) && String.Equals(m.Version, "2.3.4.5"));
-            Assert.Contains(all, m => String.Equals(m.Name, memoryName) && String.Equals(m.Version, "1.2.3.4"));
+            Assert.DoesNotContain(all, m => String.Equals(m.Name, linqAssembly, StringComparison.Ordinal));
+            Assert.Contains(all, m => String.Equals(m.Name, name.Name, StringComparison.Ordinal) && String.Equals(m.Version, "2.3.4.5", StringComparison.Ordinal));
+            Assert.Contains(all, m => String.Equals(m.Name, memoryName, StringComparison.Ordinal) && String.Equals(m.Version, "1.2.3.4", StringComparison.Ordinal));
 
-            Assert.DoesNotContain(afterGenerated, m => String.Equals(m.Name, name.Name));
+            Assert.DoesNotContain(afterGenerated, m => String.Equals(m.Name, name.Name, StringComparison.Ordinal));
 
             Assert.Null(unreadable);
-            Assert.DoesNotContain(remaining, m => String.Equals(m.Name, name.Name));
-            Assert.Contains(remaining, m => String.Equals(m.Name, memoryName) && String.Equals(m.Version, "1.2.3.4"));
+            Assert.DoesNotContain(remaining, m => String.Equals(m.Name, name.Name, StringComparison.Ordinal));
+            Assert.Contains(remaining, m => String.Equals(m.Name, memoryName, StringComparison.Ordinal) && String.Equals(m.Version, "1.2.3.4", StringComparison.Ordinal));
         }
+
+        [Fact]
+        public void ToModuleInfo_WhenGetNameThrows_FallsBackToFullNameAndAllowsMissingVersionAndToken() {
+            // Arrange
+            var assembly = new StubAssembly {
+                FullNameValue = "Synthetic.Fallback",
+                GetNameException = new SecurityException("Partial trust"),
+                IsDynamicValue = true
+            };
+
+            // Act
+            var module = assembly.ToModuleInfo();
+
+            // Assert
+            Assert.Null(((Assembly)null).ToModuleInfo());
+            Assert.Null(((System.Reflection.Module)null).ToModuleInfo());
+            Assert.NotNull(module);
+            Assert.Equal("Synthetic.Fallback", module.Name);
+            Assert.Null(module.Version);
+            Assert.False(module.Data.ContainsKey("PublicKeyToken"));
+            Assert.False(module.Data.ContainsKey("Version"));
+        }
+
+        [Fact]
+        public void TryGetModuleInfo_WhenLocationThrowsSecurityException_LogsIncludesUncachedAndSkipsTimestampFallback() {
+            // Arrange
+            var log = new InMemoryExceptionlessLog();
+            var assembly = new StubAssembly {
+                AssemblyNameValue = new AssemblyName("Synthetic.PartialTrust") { Version = new Version(1, 2, 0, 0) },
+                LocationException = new SecurityException("No FileIOPermission")
+            };
+            var current = new ModuleMetadataReader();
+            var previous = new ModuleMetadataReader();
+
+            // Act
+            var module = ToErrorModelExtensions.TryGetModuleInfo(assembly, entryAssembly: null, log, includeDynamic: false, current, previous);
+
+            // Assert
+            Assert.NotNull(module);
+            Assert.Equal("Synthetic.PartialTrust", module.Name);
+            Assert.Equal("1.2.0.0", module.Version);
+            Assert.Equal(default, module.CreatedDate);
+            Assert.Equal(default, module.ModifiedDate);
+            Assert.Equal(0, current.FileCount);
+            Assert.Equal(1, assembly.LocationAccessCount);
+
+            var entry = Assert.Single(log.GetLogEntries());
+            Assert.Equal(LogLevel.Error, entry.Level);
+            Assert.IsType<SecurityException>(entry.Exception);
+        }
+
+        [Fact]
+        public void TryGetModuleInfo_WhenLocationThrowsNonSecurityException_RespectsIncludeDynamic() {
+            // Arrange
+            var skippedLog = new InMemoryExceptionlessLog();
+            var includedLog = new InMemoryExceptionlessLog();
+            var assembly = new StubAssembly {
+                AssemblyNameValue = new AssemblyName("Synthetic.NoLocation") { Version = new Version(3, 0, 0, 0) },
+                LocationException = new NotSupportedException("Dynamic location unavailable")
+            };
+            var skippedReader = new ModuleMetadataReader();
+            var includedReader = new ModuleMetadataReader(includeSystem: true);
+
+            // Act
+            var skipped = ToErrorModelExtensions.TryGetModuleInfo(assembly, entryAssembly: null, skippedLog, includeDynamic: false, skippedReader, new ModuleMetadataReader());
+            var included = ToErrorModelExtensions.TryGetModuleInfo(assembly, entryAssembly: null, includedLog, includeDynamic: true, includedReader, new ModuleMetadataReader());
+
+            // Assert
+            Assert.Null(skipped);
+            Assert.Equal(0, skippedReader.FileCount);
+            Assert.IsType<NotSupportedException>(Assert.Single(skippedLog.GetLogEntries()).Exception);
+
+            Assert.NotNull(included);
+            Assert.Equal("Synthetic.NoLocation", included.Name);
+            Assert.Equal("3.0.0.0", included.Version);
+            Assert.Equal(0, includedReader.FileCount);
+            Assert.IsType<NotSupportedException>(Assert.Single(includedLog.GetLogEntries()).Exception);
+        }
+
+        [Fact]
+        public void Read_WhenManifestModuleVersionIdThrows_BypassesCacheAndReturnsMetadata() {
+            // Arrange
+            var log = new InMemoryExceptionlessLog();
+            var assembly = new StubAssembly {
+                AssemblyNameValue = new AssemblyName("Synthetic.RestrictedMvid") { Version = new Version(1, 0, 0, 0) },
+                LocationValue = typeof(ErrorPluginTests).Assembly.Location,
+                ManifestModuleException = new NotSupportedException("ManifestModule unavailable")
+            };
+            var reader = new ModuleMetadataReader();
+
+            // Act
+            var metadata = reader.Read(assembly, assembly.LocationValue, log, new ModuleMetadataReader());
+
+            // Assert
+            Assert.NotNull(metadata);
+            Assert.Equal("Synthetic.RestrictedMvid", metadata.CreateModule(isEntry: false).Name);
+            Assert.Equal(0, reader.FileCount);
+            Assert.Empty(log.GetLogEntries());
+        }
+
+        [Fact]
+        public void Read_WhenGeneratedCodeCheckThrows_LogsIncludesModuleAndNeverCachesFailure() {
+            // Arrange
+            var log = new InMemoryExceptionlessLog();
+            string path = typeof(ErrorPluginTests).Assembly.Location;
+            var versionId = Guid.NewGuid();
+            var assembly = new StubAssembly {
+                AssemblyNameValue = new AssemblyName("Synthetic.FilterFailure") { Version = new Version(1, 0, 0, 0) },
+                LocationValue = path,
+                ModuleVersionIdValue = versionId,
+                IsDefinedException = new InvalidOperationException("Attribute load failed")
+            };
+
+            // Act 1: Filter throws -> log error, still include module, do NOT cache.
+            var first = new ModuleMetadataReader();
+            var firstMetadata = first.Read(assembly, path, log, new ModuleMetadataReader());
+
+            // Act 2: Filter succeeds as excluded -> returns null and caches exclusion.
+            assembly.IsDefinedException = null;
+            assembly.IsGeneratedCode = true;
+            var second = new ModuleMetadataReader();
+            var secondMetadata = second.Read(assembly, path, log, first);
+
+            // Act 3: Warm hit reuses cached exclusion without re-invoking IsDefined.
+            assembly.IsDefinedException = new InvalidOperationException("Should not be called on cache hit");
+            var third = new ModuleMetadataReader();
+            var thirdMetadata = third.Read(assembly, path, log, second);
+
+            // Assert
+            Assert.NotNull(firstMetadata);
+            Assert.Equal("Synthetic.FilterFailure", firstMetadata.CreateModule(isEntry: false).Name);
+            Assert.Equal(0, first.FileCount);
+            var loggedError = Assert.Single(log.GetLogEntries());
+            Assert.Equal(LogLevel.Error, loggedError.Level);
+            Assert.Contains("Synthetic.FilterFailure", loggedError.Message);
+
+            Assert.Null(secondMetadata);
+            Assert.Equal(1, second.FileCount);
+
+            Assert.Null(thirdMetadata);
+            Assert.Equal(1, third.FileCount);
+        }
+
+        [Fact]
+        public void ModuleMetadata_WhenFileInfoThrows_FallsBackWithoutThrowing() {
+            // Arrange
+            var assembly = new StubAssembly {
+                AssemblyNameValue = new AssemblyName("Synthetic.InvalidPath") { Version = new Version(1, 0, 0, 0) },
+                LocationValue = "invalid\0path.dll"
+            };
+
+            // Act
+            var module = assembly.ToModuleInfo();
+
+            // Assert
+            Assert.NotNull(module);
+            Assert.Equal("Synthetic.InvalidPath", module.Name);
+            Assert.Equal(default, module.CreatedDate);
+            Assert.Equal(default, module.ModifiedDate);
+            Assert.True(assembly.LocationAccessCount >= 2);
+        }
+
+        [Fact]
+        public void CreateModule_CachedMetadata_PreservesPerAssemblyIsEntry() {
+            // Arrange
+            var assembly = typeof(ErrorPluginTests).Assembly;
+            var reader = new ModuleMetadataReader();
+            var metadata = reader.Read(assembly, assembly.Location, null, new ModuleMetadataReader());
+
+            // Act
+            var entryModule = metadata.CreateModule(isEntry: true);
+            var secondaryModule = metadata.CreateModule(isEntry: false);
+            entryModule.Data["Custom"] = "entry-only";
+
+            // Assert
+            Assert.True(entryModule.IsEntry);
+            Assert.False(secondaryModule.IsEntry);
+            Assert.False(secondaryModule.Data.ContainsKey("Custom"));
+        }
+
+#if NET10_0_OR_GREATER
+        [Fact]
+        public void ToErrorModel_PrefixCollidingAssemblyNames_MapsExactAssembly() {
+            // Arrange
+            var directory = Directory.CreateTempSubdirectory();
+
+            try {
+                WeakReference contextRef = null;
+                Event capturedEvent;
+
+                try {
+                    capturedEvent = CapturePrefixCollidingAssemblies(directory.FullName, out contextRef);
+                } finally {
+                    for (int i = 0; i < 10 && contextRef?.IsAlive is true; i++) {
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                    }
+                }
+
+                // Assert
+                Assert.False(contextRef.IsAlive);
+                var error = capturedEvent.GetError();
+                int outerId = FixtureModuleId(error);
+                int innerId = FixtureModuleId(error.Inner);
+                Assert.NotEqual(outerId, innerId);
+
+                var outerModule = Assert.Single(error.Modules, m => m.ModuleId == outerId);
+                var innerModule = Assert.Single(error.Modules, m => m.ModuleId == innerId);
+                Assert.Equal("Exceptionless.PrefixFixture", outerModule.Name);
+                Assert.Equal("Exceptionless.PrefixFixture.Sub", innerModule.Name);
+            } finally {
+                directory.Delete(recursive: true);
+            }
+        }
+#endif
 
         [Fact]
         public void WillPreserveLineBreaks() {
@@ -501,13 +716,11 @@ namespace Exceptionless.Tests.Plugins {
             Assert.Equal(unchecked((int)0x8007000E).ToString(), error.Code);
         }
 
-        #region Module test helpers
-
         private const string FixtureAssemblyName = "Exceptionless.ModuleIdRegressionFixture";
         private const string ModuleFixtureType = "ModuleIdFixture";
         private const string ModuleFixtureMethod = "Throw";
 
-#if NET10_0
+#if NET10_0_OR_GREATER
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Event VerifyModuleMappings(string directory, bool loadSameFile, int generation,
             out WeakReference outerReference, out WeakReference innerReference) {
@@ -533,8 +746,7 @@ namespace Exceptionless.Tests.Plugins {
                 var inner = innerContext.LoadFromAssemblyPath(innerPath);
 
                 return VerifyCapturedModules(outer, inner, outerVersion, innerVersion);
-            }
-            finally {
+            } finally {
                 innerContext.Unload();
                 outerContext.Unload();
             }
@@ -557,12 +769,10 @@ namespace Exceptionless.Tests.Plugins {
                         fixtureType.Assembly.FullName, fixtureType.FullName);
 
                     return fixture.Capture(directory.FullName);
-                }
-                finally {
+                } finally {
                     AppDomain.Unload(domain);
                 }
-            }
-            finally {
+            } finally {
                 directory.Delete(recursive: true);
             }
         }
@@ -610,7 +820,7 @@ namespace Exceptionless.Tests.Plugins {
                 context.ContextData.SetException(outer);
                 new ErrorPlugin().Run(context);
 
-                foreach (var module in context.Event.GetError().Modules.Where(m => String.Equals(m.Name, FixtureAssemblyName)))
+                foreach (var module in context.Event.GetError().Modules.Where(m => String.Equals(m.Name, FixtureAssemblyName, StringComparison.Ordinal)))
                     module.Data["Version"] = $"capture {i}";
 
                 events[i] = context.Event;
@@ -638,7 +848,7 @@ namespace Exceptionless.Tests.Plugins {
                 var error = errors[i];
                 Assert.Equal(Enumerable.Range(1, error.Modules.Count), error.Modules.Select(m => m.ModuleId));
 
-                var modules = error.Modules.Where(m => String.Equals(m.Name, FixtureAssemblyName)).ToList();
+                var modules = error.Modules.Where(m => String.Equals(m.Name, FixtureAssemblyName, StringComparison.Ordinal)).ToList();
                 Assert.Equal(2, modules.Count);
 
                 int outerId = FixtureModuleId(error);
@@ -660,12 +870,12 @@ namespace Exceptionless.Tests.Plugins {
             var nextModule = Assert.Single(nextError.Modules, m => m.ModuleId == nextId);
             Assert.Equal("1.0.0.0", nextModule.Data["Version"]);
 
-            var frameworkFrames = filtered.StackTrace.Where(f => String.Equals(f.DeclaringNamespace, typeof(Enumerable).Namespace)).ToList();
+            var frameworkFrames = filtered.StackTrace.Where(f => String.Equals(f.DeclaringNamespace, typeof(Enumerable).Namespace, StringComparison.Ordinal)).ToList();
             Assert.NotEmpty(frameworkFrames);
             Assert.All(frameworkFrames, frame => Assert.Equal(-1, frame.ModuleId));
 
             var simpleIds = simple.Modules
-                .Where(m => String.Equals(m.Name, FixtureAssemblyName))
+                .Where(m => String.Equals(m.Name, FixtureAssemblyName, StringComparison.Ordinal))
                 .Select(m => m.ModuleId);
 
             Assert.Equal(2, simpleIds.Distinct().Count());
@@ -677,7 +887,7 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         private static int FixtureModuleId(InnerError error) {
-            return Assert.Single(error.StackTrace, f => String.Equals(f.DeclaringType, ModuleFixtureType)).ModuleId;
+            return Assert.Single(error.StackTrace, f => String.Equals(f.DeclaringType, ModuleFixtureType, StringComparison.Ordinal)).ModuleId;
         }
 
         private static Action<Exception> GetThrower(Assembly assembly) {
@@ -691,7 +901,7 @@ namespace Exceptionless.Tests.Plugins {
         /// </summary>
         private static void WriteThrowingAssembly(string path, string name, string fileVersion) {
             var identity = new AssemblyName(name) { Version = new Version(1, 0, 0, 0) };
-#if NET10_0
+#if NET10_0_OR_GREATER
             var assembly = new PersistedAssemblyBuilder(identity, typeof(object).Assembly);
             var module = assembly.DefineDynamicModule(name);
 #else
@@ -714,7 +924,7 @@ namespace Exceptionless.Tests.Plugins {
 
             type.CreateType();
 
-#if NET10_0
+#if NET10_0_OR_GREATER
             assembly.Save(path);
 #else
             assembly.Save(Path.GetFileName(path));
@@ -731,14 +941,13 @@ namespace Exceptionless.Tests.Plugins {
             try {
                 WriteThrowingAssembly(path, name, "1.2.3.4");
                 return Assembly.Load(File.ReadAllBytes(path));
-            }
-            finally {
+            } finally {
                 File.Delete(path);
             }
         }
 
         private static AssemblyBuilder CreateDynamicAssembly(AssemblyName name) {
-#if NET10_0
+#if NET10_0_OR_GREATER
             return AssemblyBuilder.DefineDynamicAssembly(name, AssemblyBuilderAccess.RunAndCollect);
 #else
             return AppDomain.CurrentDomain.DefineDynamicAssembly(name, AssemblyBuilderAccess.RunAndCollect);
@@ -758,6 +967,112 @@ namespace Exceptionless.Tests.Plugins {
             return assembly;
         }
 
-        #endregion
+#if NET10_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Event CapturePrefixCollidingAssemblies(string directory, out WeakReference contextReference) {
+            var context = new AssemblyLoadContext("Prefix collision fixture", isCollectible: true);
+            contextReference = new WeakReference(context, trackResurrection: true);
+
+            try {
+                string shorterPath = Path.Combine(directory, "shorter.dll");
+                string longerPath = Path.Combine(directory, "longer.dll");
+
+                WriteThrowingAssembly(shorterPath, "Exceptionless.PrefixFixture", "1.0.0.1");
+                WriteThrowingAssembly(longerPath, "Exceptionless.PrefixFixture.Sub", "1.0.0.2");
+
+                // Load shorter-named assembly first so prefix matching would have collided on main.
+                var shorter = context.LoadFromAssemblyPath(shorterPath);
+                var longer = context.LoadFromAssemblyPath(longerPath);
+
+                var throwOuter = GetThrower(shorter);
+                var throwInner = GetThrower(longer);
+
+                using var client = new ExceptionlessClient(c => {
+                    c.IncludeModules = true;
+                    c.UpdateSettingsWhenIdleInterval = TimeSpan.Zero;
+                });
+
+                var inner = Record.Exception(() => throwInner(null));
+                var outer = Record.Exception(() => throwOuter(inner));
+
+                var pluginContext = new EventPluginContext(client, new Event());
+                pluginContext.ContextData.SetException(outer);
+                new ErrorPlugin().Run(pluginContext);
+
+                return pluginContext.Event;
+            } finally {
+                context.Unload();
+            }
+        }
+#endif
+
+        private sealed class StubAssembly : Assembly {
+            public bool IsDynamicValue { get; set; }
+            public string LocationValue { get; set; } = String.Empty;
+            public Exception LocationException { get; set; }
+            public int LocationAccessCount { get; private set; }
+            public AssemblyName AssemblyNameValue { get; set; }
+            public Exception GetNameException { get; set; }
+            public string FullNameValue { get; set; }
+            public Guid ModuleVersionIdValue { get; set; } = Guid.NewGuid();
+            public Exception ManifestModuleException { get; set; }
+            public bool IsGeneratedCode { get; set; }
+            public Exception IsDefinedException { get; set; }
+
+            public override bool IsDynamic => IsDynamicValue;
+
+            public override string Location {
+                get {
+                    LocationAccessCount++;
+                    if (LocationException is not null)
+                        throw LocationException;
+
+                    return LocationValue;
+                }
+            }
+
+            public override string FullName => FullNameValue ?? AssemblyNameValue?.FullName;
+
+            public override System.Reflection.Module ManifestModule {
+                get {
+                    if (ManifestModuleException is not null)
+                        throw ManifestModuleException;
+
+                    return new StubModule(this, ModuleVersionIdValue);
+                }
+            }
+
+            public override AssemblyName GetName() {
+                if (GetNameException is not null)
+                    throw GetNameException;
+
+                return AssemblyNameValue ?? new AssemblyName(FullNameValue);
+            }
+
+            public override bool IsDefined(Type attributeType, bool inherit) {
+                if (IsDefinedException is not null)
+                    throw IsDefinedException;
+
+                return IsGeneratedCode && ReferenceEquals(attributeType, typeof(System.CodeDom.Compiler.GeneratedCodeAttribute));
+            }
+
+            public override object[] GetCustomAttributes(Type attributeType, bool inherit) => (object[])Array.CreateInstance(attributeType, 0);
+
+            public override object[] GetCustomAttributes(bool inherit) => Array.Empty<Attribute>();
+        }
+
+        private sealed class StubModule : System.Reflection.Module {
+            private readonly Assembly _assembly;
+            private readonly Guid _versionId;
+
+            public StubModule(Assembly assembly, Guid versionId) {
+                _assembly = assembly;
+                _versionId = versionId;
+            }
+
+            public override Assembly Assembly => _assembly;
+
+            public override Guid ModuleVersionId => _versionId;
+        }
     }
 }

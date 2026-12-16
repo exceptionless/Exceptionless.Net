@@ -8,8 +8,7 @@ namespace Exceptionless {
         public static AssemblyName GetAssemblyName(this Assembly assembly) {
             try {
                 return assembly.GetName();
-            }
-            catch { }
+            } catch { }
 
             return new AssemblyName(assembly.FullName);
         }
@@ -17,8 +16,7 @@ namespace Exceptionless {
         public static DateTime? GetCreationTime(this Assembly assembly) {
             try {
                 return File.GetCreationTimeUtc(assembly.Location);
-            }
-            catch { }
+            } catch { }
 
             return null;
         }
@@ -26,15 +24,14 @@ namespace Exceptionless {
         public static DateTime? GetLastWriteTime(this Assembly assembly) {
             try {
                 return File.GetLastWriteTimeUtc(assembly.Location);
-            }
-            catch { }
+            } catch { }
 
             return null;
         }
 
         public static string GetVersion(this Assembly assembly) {
             var attr = assembly.GetCustomAttribute(typeof(AssemblyVersionAttribute)) as AssemblyVersionAttribute;
-            if (attr != null)
+            if (attr is not null)
                 return attr.Version;
 
             return assembly.GetAssemblyName().Version.ToString();
@@ -56,7 +53,7 @@ namespace Exceptionless {
 
         public static string GetCompany(this Assembly assembly) {
             var attr = assembly.GetCustomAttribute(typeof(AssemblyCompanyAttribute)) as AssemblyCompanyAttribute;
-            return attr != null ? attr.Company : null;
+            return attr is not null ? attr.Company : null;
         }
     }
 }

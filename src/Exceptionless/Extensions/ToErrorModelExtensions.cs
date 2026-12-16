@@ -59,10 +59,9 @@ namespace Exceptionless {
 
             try {
                 PropertyInfo info = type.GetProperty("HResult", BindingFlags.Public | BindingFlags.Instance);
-                if (info != null)
+                if (info is not null)
                     error.Code = info.GetValue(exception, null).ToString();
-            }
-            catch (Exception ex) {
+            } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error populating HResult Code: {ex.Message}");
             }
 
@@ -79,21 +78,20 @@ namespace Exceptionless {
 
             var exclusions = _exceptionExclusions.Union(client.Configuration.DataExclusions).ToList();
             try {
-                if (exception.Data != null) {
+                if (exception.Data is not null) {
                     foreach (object k in exception.Data.Keys) {
-                        string key = k != null ? k.ToString() : null;
+                        string key = k is not null ? k.ToString() : null;
                         if (String.IsNullOrEmpty(key) || key.AnyWildcardMatches(exclusions, true))
                             continue;
 
                         var item = exception.Data[k];
-                        if (item == null)
+                        if (item is null)
                             continue;
 
                         error.Data[key] = item;
                     }
                 }
-            }
-            catch (Exception ex) {
+            } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error populating Data: {ex.Message}");
             }
 
@@ -101,8 +99,7 @@ namespace Exceptionless {
                 var extraProperties = type.GetPublicProperties().Where(p => !p.Name.AnyWildcardMatches(exclusions, true)).ToDictionary(p => p.Name, p => {
                     try {
                         return p.GetValue(exception, null);
-                    }
-                    catch (Exception ex) {
+                    } catch (Exception ex) {
                         log.Error(typeof(ExceptionlessClient), ex, $"Error getting extra exception property {p.Name} value: {ex.Message}");
                     }
 
@@ -119,8 +116,7 @@ namespace Exceptionless {
                         MaxDepthToSerialize = 5
                     }, client);
                 }
-            }
-            catch (Exception ex) {
+            } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error populating extra exception properties: {ex.Message}");
             }
 
@@ -131,7 +127,7 @@ namespace Exceptionless {
         }
 
         private static bool ValueIsEmpty(object value) {
-            if (value == null)
+            if (value is null)
                 return true;
 
             if (value is IEnumerable) {
@@ -176,9 +172,8 @@ namespace Exceptionless {
 
                 // A published scan is read-only. Discard ours if another capture already replaced it.
                 Interlocked.CompareExchange(ref _lastScan, current, previous);
-            }
-            catch (Exception ex) {
-                log.Error(typeof(ExceptionlessClient), ex, $"Error loading modules: {ex.Message}");
+            } catch (Exception ex) {
+                log?.Error(typeof(ExceptionlessClient), ex, $"Error loading modules: {ex.Message}");
             }
 
             return modules;
@@ -189,12 +184,11 @@ namespace Exceptionless {
             try {
                 var st = new EnhancedStackTrace(exception);
                 frames = st.GetFrames();
-            }
-            catch (Exception ex) {
+            } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error getting stack frames: {ex.Message}");
             }
 
-            if (frames == null || frames.Length == 0) {
+            if (frames is null || frames.Length is 0) {
                 log.Debug(typeof(ExceptionlessClient), $"Error {error.Message} contained no stack frames");
                 return;
             }
@@ -211,15 +205,13 @@ namespace Exceptionless {
 #if NET45
                     stackFrame.Data["NativeOffset"] = frame.GetNativeOffset();
 #endif
-                }
-                catch (Exception ex) {
+                } catch (Exception ex) {
                     log.Error(typeof(ExceptionlessClient), ex, $"Error populating StackFrame offset info: {ex.Message}");
                 }
 
                 try {
                     stackFrame.PopulateMethod(moduleAssemblies, frame.GetMethod());
-                }
-                catch (Exception ex) {
+                } catch (Exception ex) {
                     log.Error(typeof(ExceptionlessClient), ex, $"Error populating StackFrame method info: {ex.Message}");
                 }
 
@@ -233,10 +225,10 @@ namespace Exceptionless {
 
             method.Name = methodBase.Name;
 
-            if (methodBase.DeclaringType != null) {
+            if (methodBase.DeclaringType is not null) {
                 method.DeclaringNamespace = methodBase.DeclaringType.Namespace;
 
-                if (methodBase.DeclaringType.GetTypeInfo().MemberType == MemberTypes.NestedType && methodBase.DeclaringType.DeclaringType != null)
+                if (methodBase.DeclaringType.GetTypeInfo().MemberType is MemberTypes.NestedType && methodBase.DeclaringType.DeclaringType is not null)
                     method.DeclaringType = $"{methodBase.DeclaringType.DeclaringType.Name}+{methodBase.DeclaringType.Name}";
                 else
                     method.DeclaringType = methodBase.DeclaringType.Name;
@@ -276,7 +268,10 @@ namespace Exceptionless {
             if (moduleAssemblies is null)
                 return -1;
 
-            var assembly = method.Module.Assembly;
+            var assembly = method.Module?.Assembly;
+            if (assembly is null)
+                return -1;
+
             for (int i = 0; i < moduleAssemblies.Count; i++) {
                 if (ReferenceEquals(moduleAssemblies[i], assembly))
                     return i + 1;
@@ -286,7 +281,7 @@ namespace Exceptionless {
         }
 
         public static Module ToModuleInfo(this System.Reflection.Module module) {
-            return ToModuleInfo(module.Assembly);
+            return module is null ? null : ToModuleInfo(module.Assembly);
         }
 
         public static Module ToModuleInfo(this Assembly assembly) {
@@ -297,7 +292,7 @@ namespace Exceptionless {
                 new ModuleMetadataReader(includeSystem: true), Volatile.Read(ref _lastScan));
         }
 
-        private static Module TryGetModuleInfo(Assembly assembly, Assembly entryAssembly, IExceptionlessLog log,
+        internal static Module TryGetModuleInfo(Assembly assembly, Assembly entryAssembly, IExceptionlessLog log,
             bool includeDynamic, ModuleMetadataReader current, ModuleMetadataReader previous) {
             try {
                 string path = null;
@@ -307,15 +302,13 @@ namespace Exceptionless {
 
                     if (!includeDynamic && String.IsNullOrEmpty(path))
                         return null;
-                }
-                catch (Exception ex) when (includeDynamic || ex is SecurityException) {
+                } catch (Exception ex) when (includeDynamic || ex is SecurityException) {
                     log?.Error(typeof(ExceptionlessClient), ex, "Assembly location is unavailable.");
                 }
 
                 var metadata = current.Read(assembly, path, log, previous);
                 return metadata?.CreateModule(isEntry: ReferenceEquals(assembly, entryAssembly));
-            }
-            catch (Exception ex) {
+            } catch (Exception ex) {
                 log?.Error(typeof(ExceptionlessClient), ex, "Error reading module metadata.");
                 return null;
             }

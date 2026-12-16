@@ -43,15 +43,12 @@ namespace Exceptionless.Utility {
                     var file = new FileInfo(path);
                     _createdDate = file.CreationTimeUtc;
                     _modifiedDate = file.LastWriteTimeUtc;
-                    return;
-                }
-                catch {
+                } catch {
                     // Try each timestamp independently on restricted or unavailable files.
+                    _createdDate = assembly.GetCreationTime().GetValueOrDefault();
+                    _modifiedDate = assembly.GetLastWriteTime().GetValueOrDefault();
                 }
             }
-
-            _createdDate = assembly.GetCreationTime().GetValueOrDefault();
-            _modifiedDate = assembly.GetLastWriteTime().GetValueOrDefault();
         }
 
         /// <summary>
