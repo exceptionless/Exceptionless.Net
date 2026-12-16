@@ -56,18 +56,17 @@ namespace Exceptionless.Extensions {
         }
 
         internal static bool ToBoolean(this string input, bool @default = false) {
-            if (String.IsNullOrEmpty(input))
+            if (String.IsNullOrWhiteSpace(input))
                 return @default;
 
-            input = input.ToLowerInvariant().Trim();
-
-            if (bool.TryParse(input, out bool value))
+            string trimmed = input.Trim();
+            if (bool.TryParse(trimmed, out bool value))
                 return value;
 
-            if (String.Equals(input, "yes") || String.Equals(input, "1"))
+            if (String.Equals(trimmed, "yes", StringComparison.OrdinalIgnoreCase) || String.Equals(trimmed, "1", StringComparison.Ordinal))
                 return true;
 
-            if (String.Equals(input, "no") || String.Equals(input, "0"))
+            if (String.Equals(trimmed, "no", StringComparison.OrdinalIgnoreCase) || String.Equals(trimmed, "0", StringComparison.Ordinal))
                 return false;
 
             return @default;
