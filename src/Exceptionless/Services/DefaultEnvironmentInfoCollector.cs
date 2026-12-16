@@ -24,23 +24,34 @@ namespace Exceptionless.Services {
             Log = log;
         }
 
+        /// <summary>
+        /// Override to isolate per-report values from the cached environment and earlier reports.
+        /// </summary>
+        protected virtual bool RequiresEnvironmentInfoSnapshot => false;
+
         public virtual EnvironmentInfo GetEnvironmentInfo() {
-            if (_environmentInfo != null) {
-                PopulateThreadInfo(_environmentInfo);
-                PopulateMemoryInfo(_environmentInfo);
-                return _environmentInfo;
+            EnvironmentInfo info = Volatile.Read(ref _environmentInfo);
+            if (info is null) {
+                info = new EnvironmentInfo();
+                PopulateApplicationInfo(info);
+                PopulateRuntimeInfo(info);
+                PopulateProcessInfo(info);
+                info = Interlocked.CompareExchange(ref _environmentInfo, info, null) ?? info;
             }
 
-            var info = new EnvironmentInfo();
-            PopulateApplicationInfo(info);
-            PopulateRuntimeInfo(info);
-            PopulateProcessInfo(info);
+            if (RequiresEnvironmentInfoSnapshot)
+                info = info.Clone();
+
             PopulateThreadInfo(info);
             PopulateMemoryInfo(info);
-
-            _environmentInfo = info;
-            return _environmentInfo;
+            PopulateAdditionalInfo(info);
+            return info;
         }
+
+        /// <summary>
+        /// Populates platform-specific environment information for this report.
+        /// </summary>
+        protected virtual void PopulateAdditionalInfo(EnvironmentInfo info) { }
 
         private void PopulateApplicationInfo(EnvironmentInfo info) {
             try {
