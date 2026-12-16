@@ -105,6 +105,27 @@ namespace Exceptionless.Tests.Configuration {
         }
 
         [Fact]
+        public void Clear_WhenCalled_InvalidatesCachedLogLevelsAndTypeSourceSettings() {
+            // Arrange
+            var settings = new SettingsDictionary {
+                { "@@log:*", "Trace" },
+                { "@@error:*", "false" },
+                { "@@404:*.php", "false" }
+            };
+            Assert.Equal(LogLevel.Trace, settings.GetMinLogLevel("MyApp.Service"));
+            Assert.False(settings.GetTypeAndSourceEnabled(Event.KnownTypes.Error, "System.Exception"));
+            Assert.False(settings.GetTypeAndSourceEnabled(Event.KnownTypes.NotFound, "/index.php"));
+
+            // Act
+            settings.Clear();
+
+            // Assert
+            Assert.Equal(LogLevel.Warn, settings.GetMinLogLevel("MyApp.Service"));
+            Assert.True(settings.GetTypeAndSourceEnabled(Event.KnownTypes.Error, "System.Exception"));
+            Assert.True(settings.GetTypeAndSourceEnabled(Event.KnownTypes.NotFound, "/index.php"));
+        }
+
+        [Fact]
         public void Constructor_WithInitialValues_ResolvesLogAndTypeSourceSettings() {
             // Arrange
             var initialValues = new[] {
@@ -268,6 +289,24 @@ namespace Exceptionless.Tests.Configuration {
         }
 
         [Fact]
+        public void GetMinLogLevel_CaseInsensitivePrefix_ResolvesAndInvalidates() {
+            // Arrange
+            var settings = new SettingsDictionary {
+                { "@@LOG:*", "Debug" },
+                { "@@Log:MyApp.*", "Info" }
+            };
+
+            // Act
+            LogLevel initialLevel = settings.GetMinLogLevel("MyApp.Orders");
+            settings["@@LOG:MyApp.*"] = "Error";
+            LogLevel updatedLevel = settings.GetMinLogLevel("MyApp.Orders");
+
+            // Assert
+            Assert.Equal(LogLevel.Info, initialLevel);
+            Assert.Equal(LogLevel.Error, updatedLevel);
+        }
+
+        [Fact]
         public void GetMinLogLevel_ConcurrentColdStartAcrossInstances_ReturnsExpectedLevel() {
             // Arrange
             const int instanceCount = 200;
@@ -306,6 +345,11 @@ namespace Exceptionless.Tests.Configuration {
                         settings["@@log:Dynamic*"] = (i % 2 == 0) ? "Warn" : "Error";
                         if (i % 50 == 0) {
                             settings.Remove("@@log:Dynamic*");
+                        }
+                        if (i % 100 == 0) {
+                            settings.Clear();
+                            settings["@@log:*"] = "Info";
+                            settings["@@log:Source1"] = "Trace";
                         }
                     }
                 } finally {
@@ -473,6 +517,26 @@ namespace Exceptionless.Tests.Configuration {
 
             // Assert
             Assert.Equal(expected, enabled);
+        }
+
+        [Fact]
+        public void GetTypeAndSourceEnabled_CaseInsensitiveTypeAndPrefix_ResolvesAndInvalidates() {
+            // Arrange
+            var settings = new SettingsDictionary {
+                { "@@ERROR:System.InvalidOperationException", "false" },
+                { "@@USAGE:Feature*", "false" }
+            };
+
+            // Act
+            bool errorInitial = settings.GetTypeAndSourceEnabled("error", "system.invalidoperationexception");
+            bool usageInitial = settings.GetTypeAndSourceEnabled("Usage", "featureA");
+            settings["@@error:System.InvalidOperationException"] = "true";
+            bool errorUpdated = settings.GetTypeAndSourceEnabled("ERROR", "System.InvalidOperationException");
+
+            // Assert
+            Assert.False(errorInitial);
+            Assert.False(usageInitial);
+            Assert.True(errorUpdated);
         }
 
         [Fact]
