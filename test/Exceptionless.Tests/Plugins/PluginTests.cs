@@ -30,6 +30,22 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
+        public void ConcurrentPluginChangesPreservePriorityOrder() {
+            using var client = CreateClient();
+            var config = client.Configuration;
+            foreach (var plugin in config.Plugins)
+                config.RemovePlugin(plugin.Key);
+
+            Parallel.For(0, 100, i => {
+                config.AddPlugin($"plugin-{i}", i, ctx => { });
+                if (i % 2 == 0)
+                    config.RemovePlugin($"plugin-{i}");
+            });
+
+            Assert.Equal(Enumerable.Range(0, 100).Where(i => i % 2 != 0), config.Plugins.Select(p => p.Priority));
+        }
+
+        [Fact]
         public void ChangesToPluginsApplyOnTheNextRun() {
             using var client = CreateClient();
             var config = client.Configuration;
