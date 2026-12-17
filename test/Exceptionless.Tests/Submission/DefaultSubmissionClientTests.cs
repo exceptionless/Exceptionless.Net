@@ -95,6 +95,23 @@ namespace Exceptionless.Tests.Submission {
             Assert.Equal("[{\"custom\":true}]", Encoding.UTF8.GetString(handler.LastBody));
         }
 
+        [Fact]
+        public async Task PostUserDescriptionAsync_SendsJsonWithAuthHeader() {
+            var config = CreateConfig();
+            var handler = new CapturingHttpMessageHandler();
+            using var client = new TestSubmissionClient(config, handler);
+            var serializer = new DefaultJsonSerializer();
+            var description = new Exceptionless.Models.Data.UserDescription("user@example.com", "Steps to reproduce");
+
+            var response = await client.PostUserDescriptionAsync("ref-123", description, config, serializer);
+
+            Assert.True(response.Success);
+            Assert.Equal("http://localhost:5000/api/v2/events/by-ref/ref-123/user-description", handler.LastRequestUri?.ToString());
+            Assert.Equal("Bearer", handler.LastAuthorizationScheme);
+            Assert.Equal(config.ApiKey, handler.LastAuthorizationParameter);
+            Assert.Equal(serializer.Serialize(description), Encoding.UTF8.GetString(handler.LastBody));
+        }
+
         private sealed class TrackingJsonSerializer : DefaultJsonSerializer {
             public int SerializeCallCount { get; private set; }
 

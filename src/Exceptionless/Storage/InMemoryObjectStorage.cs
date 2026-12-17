@@ -53,6 +53,7 @@ namespace Exceptionless.Storage {
                 DateTime now = DateTime.Now;
                 if (_storage.TryGetValue(path, out var existing)) {
                     _insertionOrder.Remove(existing.OrderNode);
+                    existing.OrderNode.Value = path;
                     _insertionOrder.AddLast(existing.OrderNode);
                     existing.Info = new ObjectInfo {
                         Created = now,
@@ -67,12 +68,12 @@ namespace Exceptionless.Storage {
                         Modified = now,
                         Path = path
                     }, value, node);
+                }
 
-                    while (_storage.Count > MaxObjects && _insertionOrder.First != null) {
-                        string oldestKey = _insertionOrder.First.Value;
-                        _insertionOrder.RemoveFirst();
-                        _storage.Remove(oldestKey);
-                    }
+                while (_storage.Count > MaxObjects && _insertionOrder.First != null) {
+                    string oldestKey = _insertionOrder.First.Value;
+                    _insertionOrder.RemoveFirst();
+                    _storage.Remove(oldestKey);
                 }
             }
 

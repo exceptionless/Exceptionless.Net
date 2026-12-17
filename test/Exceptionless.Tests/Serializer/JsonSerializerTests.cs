@@ -663,6 +663,22 @@ namespace Exceptionless.Tests.Serializer {
             Assert.Null(serializer.Deserialize<Event>(emptyStream));
         }
 
+        [Fact]
+        public void StorageSerializer_SubclassOverrides_ShouldHonorOverriddenSerializeAndDeserialize() {
+            var serializer = new TrackingStorageJsonSerializer();
+            var ev = new Event { Type = Event.KnownTypes.Log, Message = "Override" };
+
+            using var stream = new MemoryStream();
+            serializer.Serialize(ev, stream);
+            stream.Position = 0;
+            var result = serializer.Deserialize<Event>(stream);
+
+            Assert.Equal(1, serializer.SerializeCalls);
+            Assert.Equal(1, serializer.DeserializeCalls);
+            Assert.NotNull(result);
+            Assert.Equal("Override", result.Message);
+        }
+
         private ExceptionlessClient CreateClient() {
             return new ExceptionlessClient(c => {
                 c.UseLogger(new XunitExceptionlessLog(_writer) { MinimumLogLevel = LogLevel.Trace });
@@ -727,5 +743,20 @@ namespace Exceptionless.Tests.Serializer {
     public class ThrowingModel {
         public string Safe { get; set; }
         public string Boom => throw new InvalidOperationException("Property failed");
+    }
+
+    public class TrackingStorageJsonSerializer : DefaultJsonSerializer {
+        public int SerializeCalls { get; private set; }
+        public int DeserializeCalls { get; private set; }
+
+        public override string Serialize(object model, string[] exclusions = null, int maxDepth = 10, bool continueOnSerializationError = true) {
+            SerializeCalls++;
+            return base.Serialize(model, exclusions, maxDepth, continueOnSerializationError);
+        }
+
+        public override object Deserialize(string json, Type type) {
+            DeserializeCalls++;
+            return base.Deserialize(json, type);
+        }
     }
 }

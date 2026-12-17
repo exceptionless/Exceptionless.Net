@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -19,7 +18,6 @@ using StackFrame = System.Diagnostics.StackFrame;
 namespace Exceptionless {
     internal static class ToErrorModelExtensions {
         private static ModuleMetadataReader _lastScan = new();
-        private static readonly ConcurrentDictionary<Type, PropertyInfo[]> _extraPropertiesCache = new ConcurrentDictionary<Type, PropertyInfo[]>();
 
         private static readonly string[] _exceptionExclusions = {
             "@exceptionless", "Data", "HelpLink", "ExceptionContext", "InnerExceptions", "InnerException", "Errors", "Types",
@@ -60,7 +58,9 @@ namespace Exceptionless {
             error.PopulateStackTrace(moduleAssemblies, exception, log);
 
             try {
-                error.Code = exception.HResult.ToString();
+                PropertyInfo info = type.GetProperty("HResult", BindingFlags.Public | BindingFlags.Instance);
+                if (info is not null)
+                    error.Code = info.GetValue(exception, null).ToString();
             } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error populating HResult Code: {ex.Message}");
             }
@@ -76,9 +76,9 @@ namespace Exceptionless {
             }
 #endif
 
+            var exclusions = _exceptionExclusions.Union(client.Configuration.DataExclusions).ToList();
             try {
-                if (exception.Data is not null && exception.Data.Count > 0) {
-                    var exclusions = _exceptionExclusions.Union(client.Configuration.DataExclusions).ToList();
+                if (exception.Data is not null) {
                     foreach (object k in exception.Data.Keys) {
                         string key = k is not null ? k.ToString() : null;
                         if (String.IsNullOrEmpty(key) || key.AnyWildcardMatches(exclusions, true))
@@ -96,40 +96,25 @@ namespace Exceptionless {
             }
 
             try {
-                var candidateProperties = GetCachedExtraProperties(type);
-                if (candidateProperties.Length > 0 && !error.Data.ContainsKey(Error.KnownDataKeys.ExtraProperties)) {
-                    var configExclusions = client.Configuration.DataExclusions.ToList();
-                    Dictionary<string, object> extraProperties = null;
-
-                    for (int i = 0; i < candidateProperties.Length; i++) {
-                        var property = candidateProperties[i];
-                        if (configExclusions.Count > 0 && property.Name.AnyWildcardMatches(configExclusions, true))
-                            continue;
-
-                        object value = null;
-                        try {
-                            value = property.GetValue(exception, null);
-                        } catch (Exception ex) {
-                            log.Error(typeof(ExceptionlessClient), ex, $"Error getting extra exception property {property.Name} value: {ex.Message}");
-                        }
-
-                        if (ValueIsEmpty(value))
-                            continue;
-
-                        if (extraProperties is null)
-                            extraProperties = new Dictionary<string, object>();
-
-                        extraProperties[property.Name] = value;
+                var extraProperties = type.GetPublicProperties().Where(p => !p.Name.AnyWildcardMatches(exclusions, true)).ToDictionary(p => p.Name, p => {
+                    try {
+                        return p.GetValue(exception, null);
+                    } catch (Exception ex) {
+                        log.Error(typeof(ExceptionlessClient), ex, $"Error getting extra exception property {p.Name} value: {ex.Message}");
                     }
 
-                    if (extraProperties is not null && extraProperties.Count > 0) {
-                        error.AddObject(new ExtendedDataInfo {
-                            Data = extraProperties,
-                            Name = Error.KnownDataKeys.ExtraProperties,
-                            IgnoreSerializationErrors = true,
-                            MaxDepthToSerialize = 5
-                        }, client);
-                    }
+                    return null;
+                });
+
+                extraProperties = extraProperties.Where(kvp => !ValueIsEmpty(kvp.Value)).ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+
+                if (extraProperties.Count > 0 && !error.Data.ContainsKey(Error.KnownDataKeys.ExtraProperties)) {
+                    error.AddObject(new ExtendedDataInfo {
+                        Data = extraProperties,
+                        Name = Error.KnownDataKeys.ExtraProperties,
+                        IgnoreSerializationErrors = true,
+                        MaxDepthToSerialize = 5
+                    }, client);
                 }
             } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error populating extra exception properties: {ex.Message}");
@@ -141,30 +126,13 @@ namespace Exceptionless {
             return error;
         }
 
-        private static PropertyInfo[] GetCachedExtraProperties(Type type) {
-            return _extraPropertiesCache.GetOrAdd(type, t =>
-                t.GetPublicProperties()
-                    .Where(p => !p.Name.AnyWildcardMatches(_exceptionExclusions, true))
-                    .ToArray());
-        }
-
         private static bool ValueIsEmpty(object value) {
             if (value is null)
                 return true;
 
-            if (value is string s)
-                return s.Length == 0;
-
-            if (value is ICollection collection)
-                return collection.Count == 0;
-
-            if (value is IEnumerable enumerable) {
-                var enumerator = enumerable.GetEnumerator();
-                try {
-                    return !enumerator.MoveNext();
-                } finally {
-                    (enumerator as IDisposable)?.Dispose();
-                }
+            if (value is IEnumerable) {
+                if (!(value as IEnumerable).Cast<Object>().Any())
+                    return true;
             }
 
             return false;

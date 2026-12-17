@@ -387,23 +387,12 @@ namespace Exceptionless {
         #region Plugins
 
         private readonly ConcurrentDictionary<string, PluginRegistration> _plugins = new ConcurrentDictionary<string, PluginRegistration>();
-        private volatile PluginRegistration[] _sortedPlugins;
 
         /// <summary>
         /// The list of plugins that will be used in this configuration.
         /// </summary>
         public IEnumerable<PluginRegistration> Plugins {
-            get { return GetSortedPlugins(); }
-        }
-
-        internal PluginRegistration[] GetSortedPlugins() {
-            var sorted = _sortedPlugins;
-            if (sorted != null)
-                return sorted;
-
-            sorted = _plugins.Values.OrderBy(e => e.Priority).ToArray();
-            _sortedPlugins = sorted;
-            return sorted;
+            get { return _plugins.Values.ToList().OrderBy(e => e.Priority); }
         }
 
         /// <summary>
@@ -415,9 +404,7 @@ namespace Exceptionless {
             string key = typeof(T).FullName;
             RemovePlugin(key);
 
-            if (_plugins.TryAdd(key, new PluginRegistration(key, GetPriority(typeof(T)), new Lazy<IEventPlugin>(() => plugin))))
-                _sortedPlugins = null;
-            else
+            if (!_plugins.TryAdd(key, new PluginRegistration(key, GetPriority(typeof(T)), new Lazy<IEventPlugin>(() => plugin))))
                 Resolver.GetLog().Error($"Unable to add plugin: {key}");
         }
 
@@ -438,9 +425,7 @@ namespace Exceptionless {
             RemovePlugin(key);
 
             var plugin = new PluginRegistration(key, GetPriority(pluginType), new Lazy<IEventPlugin>(() => Resolver.Resolve(pluginType) as IEventPlugin));
-            if (_plugins.TryAdd(key, plugin))
-                _sortedPlugins = null;
-            else
+            if (!_plugins.TryAdd(key, plugin))
                 Resolver.GetLog().Error($"Unable to add plugin: {key}");
         }
 
@@ -463,9 +448,7 @@ namespace Exceptionless {
             RemovePlugin(key);
 
             var plugin = new PluginRegistration(key, priority, new Lazy<IEventPlugin>(() => factory(this)));
-            if (_plugins.TryAdd(key, plugin))
-                _sortedPlugins = null;
-            else
+            if (!_plugins.TryAdd(key, plugin))
                 Resolver.GetLog().Error($"Unable to add plugin: {key}");
         }
 
@@ -496,9 +479,7 @@ namespace Exceptionless {
             RemovePlugin(key);
 
             var plugin = new PluginRegistration(key, priority, new Lazy<IEventPlugin>(() => new ActionPlugin(pluginAction)));
-            if (_plugins.TryAdd(key, plugin))
-                _sortedPlugins = null;
-            else
+            if (!_plugins.TryAdd(key, plugin))
                 Resolver.GetLog().Error($"Unable to add plugin: {key}");
         }
 
@@ -515,10 +496,8 @@ namespace Exceptionless {
         /// </summary>
         /// <param name="key">The key for the plugin to be removed.</param>
         public void RemovePlugin(string key) {
-            if (_plugins.TryRemove(key, out var plugin)) {
-                _sortedPlugins = null;
+            if (_plugins.TryRemove(key, out var plugin))
                 plugin.Dispose();
-            }
         }
 
         private int GetPriority(Type type) {

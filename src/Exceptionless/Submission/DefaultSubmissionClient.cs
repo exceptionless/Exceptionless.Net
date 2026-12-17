@@ -24,10 +24,10 @@ namespace Exceptionless.Submission {
     public class DefaultSubmissionClient : ISubmissionClient, IDisposable {
         private const int CompressionThresholdBytes = 1024 * 4;
         private readonly Lazy<HttpClient> _client;
-        private Tuple<string, AuthenticationHeaderValue> _cachedAuthHeader;
-        private Tuple<string, string, string> _cachedServiceEndPoint;
-        private Tuple<string, string> _cachedConfigEndPoint;
-        private Tuple<string, string> _cachedHeartbeatEndPoint;
+        private volatile Tuple<string, AuthenticationHeaderValue> _cachedAuthHeader;
+        private volatile Tuple<string, string, string> _cachedServiceEndPoint;
+        private volatile Tuple<string, string> _cachedConfigEndPoint;
+        private volatile Tuple<string, string> _cachedHeartbeatEndPoint;
 
         public DefaultSubmissionClient(ExceptionlessConfiguration config) {
             _client = new Lazy<HttpClient>(() => CreateHttpClient(config));
@@ -358,7 +358,7 @@ namespace Exceptionless.Submission {
                 }
 
                 _compressedStream = new MemoryStream(4096);
-                _gzipStream = new GZipStream(_compressedStream, CompressionLevel.Fastest, leaveOpen: true);
+                _gzipStream = new GZipStream(_compressedStream, CompressionMode.Compress, leaveOpen: true);
 
                 if (_bufferStream.Length > 0)
                     _gzipStream.Write(_bufferStream.GetBuffer(), 0, (int)_bufferStream.Length);

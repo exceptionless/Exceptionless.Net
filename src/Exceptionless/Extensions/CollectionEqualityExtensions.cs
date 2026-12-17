@@ -70,53 +70,13 @@ namespace Exceptionless {
             return source.SetEquals(other);
         }
 
-        private static class TypeHash<T> {
-            public static readonly int Value = typeof(T).AssemblyQualifiedName?.GetHashCode() ?? 0;
-        }
-
         /// <summary>
         /// The hashcode is calculated based on hash of each item regardless of order.
         /// </summary>
         public static int GetCollectionHashCode<T>(this IEnumerable<T> source) {
-            int hashCode = TypeHash<T>.Value;
-
-            if (source is ICollection<T> collection) {
-                int count = collection.Count;
-                if (count == 0)
-                    return hashCode;
-
-                if (count == 1) {
-                    foreach (var item in collection) {
-                        if (item != null) {
-                            unchecked {
-                                hashCode = (hashCode * 397) ^ item.GetHashCode();
-                            }
-                        }
-                    }
-
-                    return hashCode;
-                }
-
-                var hashes = new List<int>(count);
-                foreach (var item in collection) {
-                    if (item == null)
-                        continue;
-
-                    hashes.Add(item.GetHashCode());
-                }
-
-                if (hashes.Count > 1)
-                    hashes.Sort();
-
-                for (int i = 0; i < hashes.Count; i++) {
-                    unchecked {
-                        hashCode = (hashCode * 397) ^ hashes[i];
-                    }
-                }
-
-                return hashCode;
-            }
-
+            string assemblyQualifiedName = typeof(T).AssemblyQualifiedName;
+            int hashCode = assemblyQualifiedName == null ? 0 : assemblyQualifiedName.GetHashCode();
+            
             var itemHashes = new List<int>();
             foreach (var item in source) {
                 if (item == null)
@@ -126,15 +86,12 @@ namespace Exceptionless {
             }
 
             // Sort the hashes
-            if (itemHashes.Count > 1)
-                itemHashes.Sort();
-
-            for (int i = 0; i < itemHashes.Count; i++) {
+            itemHashes.Sort();
+            foreach (int itemHash in itemHashes) {
                 unchecked {
-                    hashCode = (hashCode * 397) ^ itemHashes[i];
+                    hashCode = (hashCode * 397) ^ itemHash;
                 }
             }
-
             return hashCode;
         }
 
@@ -142,47 +99,29 @@ namespace Exceptionless {
         /// The hashcode is calculated based on hash of each item regardless of order.
         /// </summary>
         public static int GetCollectionHashCode<TValue>(this IDictionary<string, TValue> source, ISet<string> exclusions = null) {
-            int hashCode = TypeHash<TValue>.Value;
-            int count = source.Count;
-            if (count == 0)
-                return hashCode;
+            string assemblyQualifiedName = typeof(TValue).AssemblyQualifiedName;
+            int hashCode = assemblyQualifiedName == null ? 0 : assemblyQualifiedName.GetHashCode();
 
-            if (count == 1) {
-                foreach (var kvp in source) {
-                    if (exclusions != null && exclusions.Contains(kvp.Key))
-                        return hashCode;
+            var keyValuePairHashes = new List<int>(source.Keys.Count);
 
-                    unchecked {
-                        int kvpHash = kvp.Key.GetHashCode();
-                        kvpHash = (kvpHash * 397) ^ (kvp.Value == null ? 0 : kvp.Value.GetHashCode());
-                        hashCode = (hashCode * 397) ^ kvpHash;
-                    }
-                }
-
-                return hashCode;
-            }
-
-            var keyValuePairHashes = new List<int>(count);
-            foreach (var kvp in source) {
-                if (exclusions != null && exclusions.Contains(kvp.Key))
+            foreach (string key in source.Keys) {
+                if (exclusions != null && exclusions.Contains(key))
                     continue;
 
+                var item = source[key];
                 unchecked {
-                    int kvpHash = kvp.Key.GetHashCode();
-                    kvpHash = (kvpHash * 397) ^ (kvp.Value == null ? 0 : kvp.Value.GetHashCode());
+                    var kvpHash = key.GetHashCode();
+                    kvpHash = (kvpHash * 397) ^ (item == null ? 0 : item.GetHashCode());
                     keyValuePairHashes.Add(kvpHash);
                 }
             }
 
-            if (keyValuePairHashes.Count > 1)
-                keyValuePairHashes.Sort();
-
-            for (int i = 0; i < keyValuePairHashes.Count; i++) {
+            keyValuePairHashes.Sort();
+            foreach (int kvpHash in keyValuePairHashes) {
                 unchecked {
-                    hashCode = (hashCode * 397) ^ keyValuePairHashes[i];
+                    hashCode = (hashCode * 397) ^ kvpHash;
                 }
             }
-
             return hashCode;
         }
     }

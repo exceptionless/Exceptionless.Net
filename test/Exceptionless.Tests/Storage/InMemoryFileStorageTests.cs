@@ -43,5 +43,20 @@ namespace Exceptionless.Tests.Storage {
             Assert.Equal("1-updated", storage.GetObject<string>("1.json.x"));
             Assert.True(storage.Exists("3.json"));
         }
+
+        [Fact]
+        public void GetObjectList_WildcardPatterns_MatchesExpectedKeys() {
+            var storage = new InMemoryObjectStorage(10);
+            storage.SaveObject("q/a.0.json", "a");
+            storage.SaveObject("q/b.1.json.x", "b");
+            storage.SaveObject("q/c[1].0.json", "c");
+            storage.SaveObject("other/d.0.json", "d");
+
+            Assert.Equal(2, System.Linq.Enumerable.Count(storage.GetObjectList("q/*.json")));
+            Assert.Single(storage.GetObjectList("q/*.x"));
+            Assert.Single(storage.GetObjectList("q/c[1].*.json"));
+            Assert.Empty(storage.GetObjectList("q/a?0.json"));
+            Assert.Empty(storage.GetObjectList("Q/*.json"));
+        }
     }
 }
