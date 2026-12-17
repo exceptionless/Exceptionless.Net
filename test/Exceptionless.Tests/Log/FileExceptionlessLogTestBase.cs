@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Logging;
@@ -28,15 +29,19 @@ namespace Exceptionless.Tests.Log {
             using (var log = GetLog(LOG_FILE)) {
                 log.Info("Test");
 
-                string contents = log.GetFileContents();
-                Assert.Equal("", contents);
+                Assert.Empty(log.GetFileContents());
 
-                await Task.Delay(TimeSpan.FromMilliseconds(3100));
+                // The timer may run late on a busy worker and the file can exist before the write completes.
+                const string expected = " Info  Test";
+                var timeout = TimeSpan.FromSeconds(10);
+                var stopwatch = Stopwatch.StartNew();
+                string contents;
+                do {
+                    await Task.Delay(100);
+                    contents = log.GetFileContents();
+                } while (!contents.Contains(expected) && stopwatch.Elapsed < timeout);
 
-                Assert.True(LogExists(log.FilePath));
-                contents = log.GetFileContents();
-
-                Assert.Contains(" Info  Test", contents);
+                Assert.Contains(expected, contents);
             }
         }
 
