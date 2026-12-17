@@ -466,9 +466,17 @@ namespace Exceptionless.Json
         }
         
         /// <summary>
-        /// CUSTOM: Return two if the property an be written.
+        /// CUSTOM: Check a dictionary or extension data key before writing it.
         /// </summary>
-        public virtual bool ShouldWriteProperty(string name) 
+        public virtual bool ShouldWriteProperty(string name)
+        {
+            return true;
+        }
+
+        /// <summary>
+        /// CUSTOM: Check a declared property before evaluating its getter.
+        /// </summary>
+        public virtual bool ShouldWriteProperty(Serialization.JsonProperty property)
         {
             return true;
         }

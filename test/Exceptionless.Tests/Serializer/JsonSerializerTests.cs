@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Xunit;
 using Exceptionless.Extensions;
 using Exceptionless.Models;
@@ -362,6 +363,60 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
+        public void Serialize_ReusesContractAcrossDifferentWriteOptions() {
+            var serializer = GetSerializer();
+            var model = new ContractProbe { Value = 42 };
+            int initialCalls = CountingNamingStrategy.Calls;
+
+            Assert.Equal("{}", serializer.Serialize(model, new[] { "Value" }));
+            Assert.Equal("{\"Value\":42}", serializer.Serialize(model, maxDepth: 1));
+
+            Assert.Equal(initialCalls + 1, CountingNamingStrategy.Calls);
+        }
+
+        [Fact]
+        public void Serialize_DepthCountsObjectsInsideArraysAndCanBeDisabled() {
+            var serializer = GetSerializer();
+            var data = new[] { new { Id = 1, Child = new { Id = 2 } } };
+
+            Assert.Equal("[{\"Id\":1}]", serializer.Serialize(data, maxDepth: 1));
+            Assert.Equal("[{\"Id\":1,\"Child\":{\"Id\":2}}]", serializer.Serialize(data, maxDepth: 0));
+        }
+
+        [Fact]
+        public void Serialize_ConcurrentCalls_KeepExclusionsAndDepthSeparate() {
+            var serializer = GetSerializer();
+            var data = new NestedModel {
+                Number = 1,
+                Message = "outer",
+                Nested = new NestedModel { Number = 2, Message = "inner" }
+            };
+
+            Parallel.For(0, 64, i => {
+                if (i % 2 == 0) {
+                    string json = serializer.Serialize(data, new[] { nameof(NestedModel.Number) }, maxDepth: 1);
+                    Assert.Equal("{\"Message\":\"outer\"}", json);
+                } else {
+                    string json = serializer.Serialize(data, new[] { nameof(NestedModel.Message) }, maxDepth: 2);
+                    Assert.Equal("{\"Number\":1,\"Nested\":{\"Number\":2}}", json);
+                }
+            });
+        }
+
+        [Theory]
+        [InlineData("SecretValue")]
+        [InlineData("access_token")]
+        public void Serialize_ExclusionsByClrOrJsonName_SkipGetterAndPreserveShouldSerialize(string exclusion) {
+            var serializer = GetSerializer();
+            var data = new ConditionalModel();
+
+            Assert.Equal("{}", serializer.Serialize(data, new[] { exclusion }));
+            Assert.Equal(0, data.Reads);
+            Assert.Equal("{\"access_token\":\"value\"}", serializer.Serialize(data));
+            Assert.Equal(1, data.Reads);
+        }
+
+        [Fact]
         public void Serialize_RechecksDictionaryAndExtensionDataKeysOnEveryWrite() {
             var serializer = GetSerializer();
             var data = new ModelWithExtensionData {
@@ -600,6 +655,36 @@ namespace Exceptionless.Tests.Serializer {
 
             // Assert
             Assert.Equal("123", ev.ReferenceId);
+        }
+
+        private sealed class ContractProbe {
+            [Json.JsonProperty(NamingStrategyType = typeof(CountingNamingStrategy))]
+            public int Value { get; set; }
+        }
+
+        private sealed class CountingNamingStrategy : Json.Serialization.NamingStrategy {
+            public static int Calls { get; private set; }
+
+            protected override string ResolvePropertyName(string name) {
+                Calls++;
+                return name;
+            }
+        }
+
+        private sealed class ConditionalModel {
+            [Json.ExceptionlessIgnore]
+            public int Reads { get; private set; }
+
+            [Json.JsonProperty("access_token")]
+            public string SecretValue {
+                get {
+                    Reads++;
+                    return "value";
+                }
+            }
+
+            public string Hidden => "hidden";
+            public bool ShouldSerializeHidden() => false;
         }
 
         private sealed class ModelWithExtensionData {

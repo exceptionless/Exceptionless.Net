@@ -45,3 +45,5 @@ Remove-Item './Newtonsoft.Json/Newtonsoft.Json.ruleset' -Force
 Remove-Item './Newtonsoft.Json/Properties' -Force -Recurse
 Remove-Item './Newtonsoft.Json/packageIcon.png' -Force -Recurse
 Remove-Item './Newtonsoft.Json/README.md' -Force -Recurse
+
+Write-Warning 'Restore the ShouldWriteProperty overloads in JsonWriter and the checks for declared properties, dictionary keys and extension data in JsonSerializerInternalWriter. Run JsonSerializerTests and DataExclusionTests after the update.'

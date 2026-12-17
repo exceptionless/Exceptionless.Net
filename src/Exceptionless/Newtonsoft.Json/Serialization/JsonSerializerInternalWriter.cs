@@ -1230,6 +1230,12 @@ namespace Exceptionless.Json.Serialization
 
         private bool ShouldSerialize(JsonWriter writer, JsonProperty property, object target)
         {
+            // CUSTOM: Apply per-write filtering before model callbacks and getters.
+            if (!writer.ShouldWriteProperty(property))
+            {
+                return false;
+            }
+
             if (property.ShouldSerialize == null)
             {
                 return true;
