@@ -362,6 +362,18 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
+        public void Serialize_RechecksDictionaryAndExtensionDataKeysOnEveryWrite() {
+            var serializer = GetSerializer();
+            var data = new ModelWithExtensionData {
+                Fields = new Dictionary<string, string> { ["ApiToken"] = "a" },
+                Extra = new Dictionary<string, object> { ["UserToken"] = "b" }
+            };
+
+            Assert.Equal("{\"Fields\":{\"ApiToken\":\"a\"},\"UserToken\":\"b\"}", serializer.Serialize(data));
+            Assert.Equal("{\"Fields\":{}}", serializer.Serialize(data, new[] { "*token" }));
+        }
+
+        [Fact]
         public void Serialize_ModelWithNullValues_ShouldIncludeNullObjects() {
             // Arrange
             var data = new DefaultsModel();
@@ -588,6 +600,13 @@ namespace Exceptionless.Tests.Serializer {
 
             // Assert
             Assert.Equal("123", ev.ReferenceId);
+        }
+
+        private sealed class ModelWithExtensionData {
+            public Dictionary<string, string> Fields { get; set; }
+
+            [Json.JsonExtensionData]
+            public Dictionary<string, object> Extra { get; set; }
         }
 
         private ExceptionlessClient CreateClient() {
