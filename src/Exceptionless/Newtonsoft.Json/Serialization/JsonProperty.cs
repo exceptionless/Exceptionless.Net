@@ -47,6 +47,7 @@ namespace Exceptionless.Json.Serialization
         private string? _propertyName;
         internal bool _skipPropertyNameEscape;
         private Type? _propertyType;
+        internal bool _isPrimitiveType;
 
         // use to cache contract during deserialization
         internal JsonContract? PropertyContract { get; set; }
@@ -107,6 +108,7 @@ namespace Exceptionless.Json.Serialization
                 if (_propertyType != value)
                 {
                     _propertyType = value;
+                    _isPrimitiveType = value != null && DefaultContractResolver.IsJsonPrimitiveType(value);
                     _hasGeneratedDefaultValue = false;
                 }
             }

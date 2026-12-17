@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Xunit;
 using Exceptionless.Extensions;
 using Exceptionless.Models;
@@ -590,6 +592,93 @@ namespace Exceptionless.Tests.Serializer {
             Assert.Equal("123", ev.ReferenceId);
         }
 
+        [Fact]
+        public void Serialize_ConcurrentlyWithDifferentExclusionsAndMaxDepth_ShouldIsolateOptions() {
+            var serializer = GetSerializer();
+            var data = new NestedModel {
+                Number = 1,
+                Message = "Level 1",
+                Nested = new NestedModel {
+                    Number = 2,
+                    Message = "Level 2",
+                    Nested = new NestedModel {
+                        Number = 3,
+                        Message = "Level 3"
+                    }
+                }
+            };
+
+            Parallel.For(0, 200, i => {
+                if (i % 3 == 0) {
+                    string json = serializer.Serialize(data, new[] { nameof(NestedModel.Number) }, maxDepth: 2);
+                    Assert.Equal("{\"Message\":\"Level 1\",\"Nested\":{\"Message\":\"Level 2\"}}", json);
+                } else if (i % 3 == 1) {
+                    string json = serializer.Serialize(data, new[] { nameof(NestedModel.Message) }, maxDepth: 1);
+                    Assert.Equal("{\"Number\":1}", json);
+                } else {
+                    string json = serializer.Serialize(data, exclusions: null, maxDepth: 10);
+                    Assert.Equal("{\"Number\":1,\"Message\":\"Level 1\",\"Nested\":{\"Number\":2,\"Message\":\"Level 2\",\"Nested\":{\"Number\":3,\"Message\":\"Level 3\",\"Nested\":null}}}", json);
+                }
+            });
+        }
+
+        [Fact]
+        public void Serialize_ThrowingProperty_ShouldRespectContinueOnSerializationError() {
+            var serializer = GetSerializer();
+            var model = new ThrowingModel { Safe = "ok" };
+
+            string json = serializer.Serialize(model, continueOnSerializationError: true);
+            Assert.Equal("{\"Safe\":\"ok\"}", json);
+
+            Assert.ThrowsAny<Exception>(() => serializer.Serialize(model, continueOnSerializationError: false));
+        }
+
+        [Fact]
+        public void StorageSerializer_StreamRoundTrip_ShouldPreserveUtf8AndLeaveStreamOpen() {
+            var serializer = new DefaultJsonSerializer();
+            var ev = new Event {
+                Type = Event.KnownTypes.Log,
+                Message = "Héllo 🚀 UTF-8",
+                Source = "TestSource",
+                ReferenceId = "ref-stream-1"
+            };
+
+            using var stream = new MemoryStream();
+            serializer.Serialize(ev, stream);
+            Assert.True(stream.CanRead);
+            Assert.True(stream.Length > 0);
+
+            stream.Position = 0;
+            var roundTripped = serializer.Deserialize<Event>(stream);
+            Assert.True(stream.CanRead);
+            Assert.NotNull(roundTripped);
+            Assert.Equal(ev.Type, roundTripped.Type);
+            Assert.Equal(ev.Message, roundTripped.Message);
+            Assert.Equal(ev.Source, roundTripped.Source);
+            Assert.Equal(ev.ReferenceId, roundTripped.ReferenceId);
+
+            using var emptyStream = new MemoryStream();
+            serializer.Serialize<Event>(null, emptyStream);
+            Assert.Equal(0, emptyStream.Length);
+            Assert.Null(serializer.Deserialize<Event>(emptyStream));
+        }
+
+        [Fact]
+        public void StorageSerializer_SubclassOverrides_ShouldHonorOverriddenSerializeAndDeserialize() {
+            var serializer = new TrackingStorageJsonSerializer();
+            var ev = new Event { Type = Event.KnownTypes.Log, Message = "Override" };
+
+            using var stream = new MemoryStream();
+            serializer.Serialize(ev, stream);
+            stream.Position = 0;
+            var result = serializer.Deserialize<Event>(stream);
+
+            Assert.Equal(1, serializer.SerializeCalls);
+            Assert.Equal(1, serializer.DeserializeCalls);
+            Assert.NotNull(result);
+            Assert.Equal("Override", result.Message);
+        }
+
         private ExceptionlessClient CreateClient() {
             return new ExceptionlessClient(c => {
                 c.UseLogger(new XunitExceptionlessLog(_writer) { MinimumLogLevel = LogLevel.Trace });
@@ -649,5 +738,25 @@ namespace Exceptionless.Tests.Serializer {
         public string EncryptedCardNumber { get; set; }
         public int ExpirationMonth { get; set; }
         public int ExpirationYear { get; set; }
+    }
+
+    public class ThrowingModel {
+        public string Safe { get; set; }
+        public string Boom => throw new InvalidOperationException("Property failed");
+    }
+
+    public class TrackingStorageJsonSerializer : DefaultJsonSerializer {
+        public int SerializeCalls { get; private set; }
+        public int DeserializeCalls { get; private set; }
+
+        public override string Serialize(object model, string[] exclusions = null, int maxDepth = 10, bool continueOnSerializationError = true) {
+            SerializeCalls++;
+            return base.Serialize(model, exclusions, maxDepth, continueOnSerializationError);
+        }
+
+        public override object Deserialize(string json, Type type) {
+            DeserializeCalls++;
+            return base.Deserialize(json, type);
+        }
     }
 }
