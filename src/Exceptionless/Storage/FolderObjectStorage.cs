@@ -61,20 +61,36 @@ namespace Exceptionless.Storage {
             if (String.IsNullOrEmpty(path))
                 throw new ArgumentNullException(nameof(path));
 
+            string tempPath = null;
             try {
-                string directory = Path.GetDirectoryName(Path.Combine(Folder, path));
-                if (!Directory.Exists(directory))
-                    Directory.CreateDirectory(directory);
+                string fullPath = Path.Combine(Folder, path);
+                string directory = Path.GetDirectoryName(fullPath);
+                Directory.CreateDirectory(directory);
+                string pendingPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
 
-                using (var writer = File.Open(Path.Combine(Folder, path), FileMode.Create)) {
+                using (var writer = File.Open(pendingPath, FileMode.CreateNew)) {
+                    tempPath = pendingPath;
                     _resolver.GetStorageSerializer().Serialize(value, writer);
                 }
+
+                if (File.Exists(fullPath))
+                    File.Replace(tempPath, fullPath, null);
+                else
+                    File.Move(tempPath, fullPath);
+                tempPath = null;
+                return true;
             } catch (Exception ex) {
                 _resolver.GetLog().Error(ex.Message, exception: ex);
                 return false;
+            } finally {
+                if (tempPath != null) {
+                    try {
+                        File.Delete(tempPath);
+                    } catch (IOException) {
+                    } catch (UnauthorizedAccessException) {
+                    }
+                }
             }
-
-            return true;
         }
 
         public bool RenameObject(string oldpath, string newpath) {
