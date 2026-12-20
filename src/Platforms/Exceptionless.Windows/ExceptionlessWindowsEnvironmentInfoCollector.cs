@@ -9,6 +9,8 @@ namespace Exceptionless {
     public class ExceptionlessWindowsEnvironmentInfoCollector : DefaultEnvironmentInfoCollector {
         public ExceptionlessWindowsEnvironmentInfoCollector(ExceptionlessConfiguration config, IExceptionlessLog log) : base(config, log) { }
 
+        public override EnvironmentInfo GetEnvironmentInfo() => base.GetEnvironmentInfo();
+
         protected override bool RequiresEnvironmentInfoSnapshot => true;
 
         protected override void PopulateAdditionalInfo(EnvironmentInfo info) {
