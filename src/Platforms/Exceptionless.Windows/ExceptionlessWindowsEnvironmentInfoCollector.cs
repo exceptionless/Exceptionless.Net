@@ -30,7 +30,7 @@ namespace Exceptionless {
 #elif WPF
             // Never wait for the dispatcher while reporting a background error.
             System.Windows.Application app = System.Windows.Application.Current;
-            if (app?.Dispatcher?.CheckAccess() == true)
+            if (app?.Dispatcher != null && !app.Dispatcher.HasShutdownStarted && app.Dispatcher.CheckAccess())
                 info.Data["OpenWindowCount"] = app.Windows.Count;
 #endif
         }
