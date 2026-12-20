@@ -50,6 +50,8 @@ namespace Exceptionless.Services {
 
         /// <summary>
         /// Populates platform-specific environment information for this report.
+        /// Subclasses that modify <see cref="EnvironmentInfo.Data"/> or conditionally set per-report values
+        /// must also override <see cref="RequiresEnvironmentInfoSnapshot"/> to return <see langword="true"/>.
         /// </summary>
         protected virtual void PopulateAdditionalInfo(EnvironmentInfo info) { }
 
