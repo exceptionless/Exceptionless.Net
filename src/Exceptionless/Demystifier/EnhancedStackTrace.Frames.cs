@@ -21,6 +21,10 @@ namespace System.Diagnostics
     {
         private static readonly Type? StackTraceHiddenAttributeType = Type.GetType("System.Diagnostics.StackTraceHiddenAttribute", false);
 
+        // A method can refer back to its assembly. Weak keys allow collectible contexts to unload.
+        private static readonly ConditionalWeakTable<MethodBase, ResolvedMethod> MethodCache = new();
+        private static readonly ResolvedMethod HiddenMethod = new();
+
         private static List<EnhancedStackFrame> GetFrames(Exception exception)
         {
             if (exception == null)
@@ -57,37 +61,46 @@ namespace System.Diagnostics
                     }
                     var method = frame.GetMethod();
 
-                    // Always show last stackFrame
-                    if (method != null && !ShowInStackTrace(method) && i < stackFrames.Length - 1)
+                    if (method is null)
                     {
                         continue;
+                    }
+
+                    if (!MethodCache.TryGetValue(method, out var resolvedMethod))
+                    {
+                        resolvedMethod = MethodCache.GetValue(method, static key =>
+                            ShowInStackTrace(key) ? GetMethodDisplayString(key) : HiddenMethod);
+                    }
+
+                    // A hidden method is still displayed when it is the last frame.
+                    if (resolvedMethod == HiddenMethod)
+                    {
+                        if (i < stackFrames.Length - 1)
+                        {
+                            continue;
+                        }
+
+                        resolvedMethod = GetMethodDisplayString(method);
                     }
 
                     var fileName = frame.GetFileName();
                     var row = frame.GetFileLineNumber();
                     var column = frame.GetFileColumnNumber();
                     var ilOffset = frame.GetILOffset();
-                    if (method != null && string.IsNullOrEmpty(fileName) && ilOffset >= 0)
+                    if (string.IsNullOrEmpty(fileName) && ilOffset >= 0)
                     {
                         // .NET Framework and older versions of mono don't support portable PDBs
                         // so we read it manually to get file name and line information
                         (portablePdbReader ??= new PortablePdbReader()).PopulateStackFrame(frame, method, frame.GetILOffset(), out fileName, out row, out column);
                     }
 
-                    if (method is null)
-                    {
-                        // Method can't be null
-                        continue;
-                    }
-
-                    var resolvedMethod = GetMethodDisplayString(method);
                     if (lastFrame?.IsEquivalent(resolvedMethod, fileName, row, column) ?? false)
                     {
                         lastFrame.IsRecursive = true;
                     }
                     else
                     {
-                        var stackFrame = new EnhancedStackFrame(frame, resolvedMethod, fileName, row, column);
+                        var stackFrame = new EnhancedStackFrame(frame, resolvedMethod.CopyForFrame(), fileName, row, column);
                         frames.Add(stackFrame);
                         lastFrame = stackFrame;
                     }
