@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Linq;
 using Exceptionless.Plugins.Default;
 using Exceptionless.Logging;
 
@@ -10,7 +9,8 @@ namespace Exceptionless.Plugins {
         /// </summary>
         /// <param name="context">Context information.</param>
         public static void Run(EventPluginContext context) {
-            foreach (IEventPlugin plugin in context.Client.Configuration.Plugins.Select(e => e.Plugin)) {
+            foreach (var registration in context.Client.Configuration.OrderedPlugins) {
+                var plugin = registration.Plugin;
                 try {
                     plugin.Run(context);
                     if (context.Cancel) {
