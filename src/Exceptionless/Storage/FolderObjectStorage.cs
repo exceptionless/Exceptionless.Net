@@ -58,23 +58,57 @@ namespace Exceptionless.Storage {
         }
 
         public bool SaveObject<T>(string path, T value) where T : class {
+            return SaveObject(path, value, publishNewQueueFile: false);
+        }
+
+        internal bool SaveNewQueueObject<T>(string path, T value) where T : class {
+            return SaveObject(path, value, publishNewQueueFile: true);
+        }
+
+        private bool SaveObject<T>(string path, T value, bool publishNewQueueFile) where T : class {
             if (String.IsNullOrEmpty(path))
                 throw new ArgumentNullException(nameof(path));
 
+            string tempPath = null;
             try {
-                string directory = Path.GetDirectoryName(Path.Combine(Folder, path));
-                if (!Directory.Exists(directory))
-                    Directory.CreateDirectory(directory);
-
-                using (var writer = File.Open(Path.Combine(Folder, path), FileMode.Create)) {
-                    _resolver.GetStorageSerializer().Serialize(value, writer);
+                string fullPath = Path.Combine(Folder, path);
+                string directory = Path.GetDirectoryName(fullPath);
+                Directory.CreateDirectory(directory);
+                var serializer = _resolver.GetStorageSerializer();
+                if (!publishNewQueueFile) {
+                    // Preserve the existing file's permissions and link behavior. Only
+                    // serialization is staged; an I/O failure during overwrite can still truncate.
+                    using var buffer = new MemoryStream();
+                    serializer.Serialize(value, buffer);
+                    // The default MemoryStream exposes its buffer even if the serializer closed it.
+                    buffer.TryGetBuffer(out var bytes);
+                    using var writer = File.Open(fullPath, FileMode.Create);
+                    writer.Write(bytes.Array, bytes.Offset, bytes.Count);
+                    return true;
                 }
+
+                // Queue paths are new GUIDs. Do not expose incomplete JSON to the queue.
+                string pendingPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                using (var writer = File.Open(pendingPath, FileMode.CreateNew)) {
+                    tempPath = pendingPath;
+                    serializer.Serialize(value, writer);
+                }
+
+                File.Move(tempPath, fullPath);
+                tempPath = null;
+                return true;
             } catch (Exception ex) {
                 _resolver.GetLog().Error(ex.Message, exception: ex);
                 return false;
+            } finally {
+                if (tempPath != null) {
+                    try {
+                        File.Delete(tempPath);
+                    } catch (IOException) {
+                    } catch (UnauthorizedAccessException) {
+                    }
+                }
             }
-
-            return true;
         }
 
         public bool RenameObject(string oldpath, string newpath) {
