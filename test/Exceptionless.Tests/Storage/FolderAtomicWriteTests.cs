@@ -97,16 +97,19 @@ namespace Exceptionless.Tests.Storage {
                 var resolver = new DefaultDependencyResolver();
                 resolver.Register<IExceptionlessLog, NullExceptionlessLog>();
                 using var storage = new FolderObjectStorage(resolver, folder);
+                int queuedDuringSerialization = -1;
+                string[] filesDuringSerialization = null;
                 resolver.Register<IStorageSerializer>(new ObservingSerializer(() => {
-                    Assert.Empty(storage.GetQueueFiles("q-test"));
-                    string pending = Assert.Single(Directory.GetFiles(folder, "*", SearchOption.AllDirectories));
-                    Assert.EndsWith(".tmp", pending);
+                    queuedDuringSerialization = storage.GetQueueFiles("q-test").Count;
+                    filesDuringSerialization = Directory.GetFiles(folder, "*", SearchOption.AllDirectories);
                 }));
 
                 // Act
                 storage.Enqueue("q-test", new Event { Message = "ready" });
 
                 // Assert
+                Assert.Equal(0, queuedDuringSerialization);
+                Assert.EndsWith(".tmp", Assert.Single(filesDuringSerialization));
                 var published = Assert.Single(storage.GetQueueFiles("q-test"));
                 Assert.Equal("ready", storage.GetObject<Event>(published.Path).Message);
                 Assert.Single(Directory.GetFiles(folder, "*", SearchOption.AllDirectories));
