@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using Exceptionless.Models;
 using Exceptionless.Tests.Serializer;
@@ -107,6 +108,40 @@ namespace Exceptionless.Tests.Serializer.Models {
 
             // Assert
             Assert.Equal(expected, data["items"]);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(10)]
+        public void Serialize_DataDictionary_DuplicateAddPreservesStructuredValue(int maxDepth) {
+            var serializer = new Exceptionless.Serializer.DefaultJsonSerializer();
+            var data = (DataDictionary)serializer.Deserialize(NestedObjectJson, typeof(DataDictionary));
+
+            Assert.Throws<ArgumentException>(() => data.Add("nested", "duplicate"));
+
+            using var doc = JsonDocument.Parse(serializer.Serialize(data, maxDepth: maxDepth));
+            Assert.Equal(JsonValueKind.Object, doc.RootElement.GetProperty("nested").ValueKind);
+            Assert.Equal("val", doc.RootElement.GetProperty("nested").GetProperty("key").GetString());
+        }
+
+        [Theory]
+        [InlineData(false, 0)]
+        [InlineData(false, 10)]
+        [InlineData(true, 0)]
+        [InlineData(true, 10)]
+        public void Serialize_DataDictionary_BaseAndInterfaceReplacementStaysLiteral(bool useInterface, int maxDepth) {
+            var serializer = new Exceptionless.Serializer.DefaultJsonSerializer();
+            var data = (DataDictionary)serializer.Deserialize(NestedObjectJson, typeof(DataDictionary));
+            var literal = new string(((string)data["nested"]).ToCharArray());
+
+            if (useInterface)
+                ((IDictionary<string, object>)data)["nested"] = literal;
+            else
+                ((Dictionary<string, object>)data)["nested"] = literal;
+
+            using var doc = JsonDocument.Parse(serializer.Serialize(data, maxDepth: maxDepth));
+            Assert.Equal(JsonValueKind.String, doc.RootElement.GetProperty("nested").ValueKind);
+            Assert.Equal(literal, doc.RootElement.GetProperty("nested").GetString());
         }
 
         [Fact]

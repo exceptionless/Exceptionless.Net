@@ -102,6 +102,12 @@ namespace Exceptionless.Models.Data {
         /// </summary>
         public DataDictionary Data { get; set; }
 
+        internal EnvironmentInfo Clone() {
+            EnvironmentInfo copy = (EnvironmentInfo)MemberwiseClone();
+            copy.Data = Data != null ? new DataDictionary(Data) : new DataDictionary();
+            return copy;
+        }
+
         protected bool Equals(EnvironmentInfo other) {
             return ProcessorCount == other.ProcessorCount && TotalPhysicalMemory == other.TotalPhysicalMemory && AvailablePhysicalMemory == other.AvailablePhysicalMemory && string.Equals(CommandLine, other.CommandLine) && string.Equals(ProcessName, other.ProcessName) && string.Equals(ProcessId, other.ProcessId) && ProcessMemorySize == other.ProcessMemorySize && string.Equals(ThreadName, other.ThreadName) && string.Equals(ThreadId, other.ThreadId) && string.Equals(Architecture, other.Architecture) && string.Equals(OSName, other.OSName) && string.Equals(OSVersion, other.OSVersion) && string.Equals(IpAddress, other.IpAddress) && string.Equals(MachineName, other.MachineName) && string.Equals(InstallId, other.InstallId) && string.Equals(RuntimeVersion, other.RuntimeVersion) && Equals(Data, other.Data);
         }

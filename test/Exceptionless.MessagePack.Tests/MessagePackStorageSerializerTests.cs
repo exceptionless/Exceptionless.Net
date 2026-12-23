@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using Exceptionless.Dependency;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
@@ -57,6 +58,18 @@ namespace Exceptionless.MessagePack.Tests {
 
             Assert.Equal(marker, replayed.Data["literal"]);
             Assert.Equal(1.25m, replayed.Data.GetValue<Dictionary<string, decimal>>("order")["total"]);
+
+            var literalOrder = new string(((string)replayed.Data["order"]).ToCharArray());
+            ((IDictionary<string, object>)replayed.Data)["order"] = literalOrder;
+
+            using var secondStream = new MemoryStream();
+            serializer.Serialize(replayed, secondStream);
+            secondStream.Position = 0;
+            var secondReplay = serializer.Deserialize<Event>(secondStream);
+
+            using var document = JsonDocument.Parse(new DefaultJsonSerializer().Serialize(secondReplay));
+            Assert.Equal(literalOrder, document.RootElement.GetProperty("data").GetProperty("order").GetString());
+            Assert.Equal(marker, secondReplay.Data["literal"]);
         }
 
         [Fact]

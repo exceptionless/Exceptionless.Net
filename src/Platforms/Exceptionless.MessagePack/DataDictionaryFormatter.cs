@@ -62,7 +62,7 @@ namespace Exceptionless.MessagePack {
                         break;
                     default:
                         // Double the prefix on literal strings so replay can distinguish them from structured JSON.
-                        if (item.Value is string text && (value.IsRawJson(item.Key) || text.StartsWith(RawJsonPrefix, StringComparison.Ordinal))) {
+                        if (item.Value is string text && (value.IsRawJson(item.Value) || text.StartsWith(RawJsonPrefix, StringComparison.Ordinal))) {
                             writer.Write(RawJsonPrefix + text);
                         } else {
                             options.Resolver.GetFormatter<object>()

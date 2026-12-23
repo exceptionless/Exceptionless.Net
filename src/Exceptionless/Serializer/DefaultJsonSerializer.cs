@@ -44,11 +44,26 @@ namespace Exceptionless.Serializer {
         }
 
         public virtual void Serialize<T>(T data, Stream outputStream) {
-            JsonSerializer.Serialize(outputStream, data, _serializerOptions);
+            if (GetType() != typeof(DefaultJsonSerializer)) {
+                using (var writer = new StreamWriter(outputStream, new UTF8Encoding(false, true), 1024, true)) {
+                    writer.Write(Serialize(data));
+                }
+
+                return;
+            }
+
+            if (data == null)
+                return;
+
+            using (var writer = new Utf8JsonWriter(outputStream)) {
+                WriteValue(writer, data, data.GetType(), null, false, 10, 0, true, new Stack<object>());
+            }
         }
 
         public virtual T Deserialize<T>(Stream inputStream) {
-            return JsonSerializer.Deserialize<T>(inputStream, _serializerOptions);
+            using (var reader = new StreamReader(inputStream, Encoding.UTF8, true, 1024, true)) {
+                return (T)Deserialize(reader.ReadToEnd(), typeof(T));
+            }
         }
 
         public virtual string Serialize(object model, string[] exclusions = null, int maxDepth = 10, bool continueOnSerializationError = true) {
@@ -59,15 +74,11 @@ namespace Exceptionless.Serializer {
                 maxDepth = Int32.MaxValue;
 
             bool hasExclusions = exclusions != null && exclusions.Length > 0;
-            bool hasDepthLimit = maxDepth != Int32.MaxValue;
 
             try {
-                if (!hasExclusions && !hasDepthLimit)
-                    return JsonSerializer.Serialize(model, model.GetType(), _serializerOptions);
-
                 using (var stream = new System.IO.MemoryStream()) {
                     using (var writer = new Utf8JsonWriter(stream)) {
-                        WriteValue(writer, model, model.GetType(), exclusions, hasExclusions, maxDepth, 0, continueOnSerializationError);
+                        WriteValue(writer, model, model.GetType(), exclusions, hasExclusions, maxDepth, 0, continueOnSerializationError, new Stack<object>());
                     }
                     return Encoding.UTF8.GetString(stream.ToArray());
                 }
@@ -76,7 +87,7 @@ namespace Exceptionless.Serializer {
             }
         }
 
-        private void WriteValue(Utf8JsonWriter writer, object value, Type type, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth, bool continueOnSerializationError) {
+        private void WriteValue(Utf8JsonWriter writer, object value, Type type, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth, bool continueOnSerializationError, Stack<object> ancestors) {
             if (value == null) {
                 writer.WriteNullValue();
                 return;
@@ -98,15 +109,24 @@ namespace Exceptionless.Serializer {
                 return;
             }
 
+            ancestors.Push(value);
+            try {
+                WriteComplexValue(writer, value, type, exclusions, hasExclusions, maxDepth, currentDepth, continueOnSerializationError, ancestors);
+            } finally {
+                ancestors.Pop();
+            }
+        }
+
+        private void WriteComplexValue(Utf8JsonWriter writer, object value, Type type, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth, bool continueOnSerializationError, Stack<object> ancestors) {
             // Handle dictionaries (non-generic IDictionary)
             if (value is IDictionary dict) {
                 writer.WriteStartObject();
                 foreach (DictionaryEntry entry in dict) {
                     string key = entry.Key?.ToString() ?? "";
-                    if (hasExclusions && key.AnyWildcardMatches(exclusions, ignoreCase: true))
+                    if ((hasExclusions && key.AnyWildcardMatches(exclusions, ignoreCase: true)) || IsAncestor(entry.Value, ancestors))
                         continue;
 
-                    if (dict is Models.DataDictionary dataDictionary && dataDictionary.IsRawJson(key) && entry.Value is string rawJson) {
+                    if (dict is Models.DataDictionary dataDictionary && dataDictionary.IsRawJson(entry.Value) && entry.Value is string rawJson) {
                         if (currentDepth + 1 >= maxDepth)
                             continue;
 
@@ -128,7 +148,7 @@ namespace Exceptionless.Serializer {
                             continue;
 
                         writer.WritePropertyName(key);
-                        WriteValue(writer, entry.Value, entryType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError);
+                        WriteValue(writer, entry.Value, entryType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
                     }
                 }
                 writer.WriteEndObject();
@@ -147,11 +167,14 @@ namespace Exceptionless.Serializer {
             if (typeInfo.Kind == JsonTypeInfoKind.Enumerable && value is IEnumerable values) {
                 writer.WriteStartArray();
                 foreach (object item in values) {
+                    if (IsAncestor(item, ancestors))
+                        continue;
+
                     Type itemType = item?.GetType();
                     if (itemType != null && !IsPrimitiveType(itemType) && currentDepth + 1 >= maxDepth)
                         continue;
 
-                    WriteValue(writer, item, itemType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError);
+                    WriteValue(writer, item, itemType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
                 }
 
                 writer.WriteEndArray();
@@ -176,6 +199,9 @@ namespace Exceptionless.Serializer {
                     continue;
                 }
 
+                if (IsAncestor(propValue, ancestors))
+                    continue;
+
                 Type propType = propValue?.GetType() ?? prop.PropertyType;
                 bool isPrimitive = IsPrimitiveType(propType);
 
@@ -194,10 +220,22 @@ namespace Exceptionless.Serializer {
                 } else if (isPrimitive) {
                     JsonSerializer.Serialize(writer, propValue, propType, _serializerOptions);
                 } else {
-                    WriteValue(writer, propValue, propType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError);
+                    WriteValue(writer, propValue, propType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
                 }
             }
             writer.WriteEndObject();
+        }
+
+        private static bool IsAncestor(object value, Stack<object> ancestors) {
+            if (value == null)
+                return false;
+
+            foreach (var ancestor in ancestors) {
+                if (ReferenceEquals(value, ancestor))
+                    return true;
+            }
+
+            return false;
         }
 
         private static void WriteJsonElement(Utf8JsonWriter writer, JsonElement element, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth) {

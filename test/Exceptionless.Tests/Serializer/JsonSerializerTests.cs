@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Xunit;
 using Exceptionless.Extensions;
@@ -24,6 +26,56 @@ namespace Exceptionless.Tests.Serializer {
 
         protected virtual IJsonSerializer GetSerializer() {
             return new DefaultJsonSerializer();
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(10)]
+        public void Serialize_CyclicGraph_OmitsBackReferenceAndPreservesSharedChildren(int maxDepth) {
+            var child = new CycleFixtureChild();
+            var parent = new { Name = "root", Child = child, Alias = child };
+            child.Parent = parent;
+
+            using var document = JsonDocument.Parse(GetSerializer().Serialize(parent, maxDepth: maxDepth, continueOnSerializationError: false));
+            JsonElement GetProperty(JsonElement value, string name) =>
+                value.EnumerateObject().Single(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+
+            Assert.Equal("root", GetProperty(document.RootElement, "name").GetString());
+            foreach (string property in new[] { "child", "alias" }) {
+                var value = GetProperty(document.RootElement, property);
+                Assert.Equal("child", GetProperty(value, "name").GetString());
+                Assert.DoesNotContain(value.EnumerateObject(), p => p.Name.Equals("parent", StringComparison.OrdinalIgnoreCase));
+                Assert.Equal(JsonValueKind.Null, GetProperty(value, "note").ValueKind);
+            }
+        }
+
+        private sealed class CycleFixtureChild {
+            public string Name { get; set; } = "child";
+            public object Parent { get; set; }
+            public string Note { get; set; }
+        }
+
+        [Theory]
+        [InlineData(0, false)]
+        [InlineData(10, false)]
+        [InlineData(0, true)]
+        [InlineData(10, true)]
+        public void Serialize_CyclicCollections_OmitsOnlyBackReferences(int maxDepth, bool eventData) {
+            var values = new List<object>();
+            IDictionary<string, object> data = eventData ? new DataDictionary() : new Dictionary<string, object>();
+            data["items"] = values;
+            data["name"] = "root";
+            data["self"] = data;
+            values.Add(values);
+            values.Add(data);
+            values.Add("kept");
+
+            using var document = JsonDocument.Parse(GetSerializer().Serialize(data, maxDepth: maxDepth, continueOnSerializationError: false));
+            Assert.Equal("root", document.RootElement.GetProperty("name").GetString());
+            Assert.False(document.RootElement.TryGetProperty("self", out _));
+            var items = document.RootElement.GetProperty("items");
+            Assert.Equal(1, items.GetArrayLength());
+            Assert.Equal("kept", items[0].GetString());
         }
 
         [Theory]
@@ -605,6 +657,131 @@ namespace Exceptionless.Tests.Serializer {
 
             // Assert
             Assert.Equal("{\"post_data\":{\"age\":21}}", json);
+        }
+
+        [Fact]
+        public void StorageSerializer_PreservesRuntimeTypeAndSkipsCyclicBackReference() {
+            IStorageSerializer serializer = new DefaultJsonSerializer();
+            using var stream = new MemoryStream();
+            StorageBase data = new StorageDerived { Extra = "derived" };
+            data.Self = data;
+
+            serializer.Serialize(data, stream);
+
+            using var document = JsonDocument.Parse(stream.ToArray());
+            Assert.Equal("derived", document.RootElement.EnumerateObject().Single(p => p.Name.Equals("extra", StringComparison.OrdinalIgnoreCase)).Value.GetString());
+            Assert.DoesNotContain(document.RootElement.EnumerateObject(), p => p.Name.Equals("self", StringComparison.OrdinalIgnoreCase));
+            Assert.True(stream.CanWrite);
+        }
+
+        [Fact]
+        public void StorageSerializer_UsesRuntimeTypeWithoutCycle() {
+            IStorageSerializer serializer = new DefaultJsonSerializer();
+            using var stream = new MemoryStream();
+            serializer.Serialize<StorageBase>(new StorageDerived { Extra = "derived" }, stream);
+            using var document = JsonDocument.Parse(stream.ToArray());
+            Assert.Equal("derived", document.RootElement.EnumerateObject().Single(p => p.Name.Equals("extra", StringComparison.OrdinalIgnoreCase)).Value.GetString());
+        }
+
+        [Fact]
+        public void StorageSerializer_NullWritesNoBytes() {
+            IStorageSerializer serializer = new DefaultJsonSerializer();
+            using var stream = new MemoryStream();
+            serializer.Serialize<Event>(null, stream);
+            Assert.Empty(stream.ToArray());
+            Assert.True(stream.CanWrite);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" \r\n")]
+        public void StorageSerializer_EmptyOrWhitespaceReturnsNull(string input) {
+            IStorageSerializer serializer = new DefaultJsonSerializer();
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(input));
+            Assert.Null(serializer.Deserialize<Event>(stream));
+            Assert.True(stream.CanRead);
+        }
+
+        [Fact]
+        public void StorageSerializer_DepthLimitOmitsNestedObject() {
+            IStorageSerializer serializer = new DefaultJsonSerializer();
+            var root = new NestedModel { Message = "visible" };
+            var current = root;
+            for (int i = 0; i < 14; i++) {
+                current.Nested = new NestedModel { Message = "too deep" };
+                current = current.Nested;
+            }
+
+            using var stream = new MemoryStream();
+            serializer.Serialize(root, stream);
+            using var document = JsonDocument.Parse(stream.ToArray());
+            var node = document.RootElement;
+            int nested = 0;
+            while (node.EnumerateObject().Any(p => p.Name.Equals("nested", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Object)) {
+                node = node.EnumerateObject().Single(p => p.Name.Equals("nested", StringComparison.OrdinalIgnoreCase)).Value;
+                nested++;
+            }
+            Assert.InRange(nested, 1, 10);
+        }
+
+        [Fact]
+        public void StorageSerializer_WriteFailureShouldPropagate() {
+            IStorageSerializer serializer = new DefaultJsonSerializer();
+            using var stream = new FailFirstWriteStream();
+            Assert.Throws<IOException>(() => serializer.Serialize(new Event { Message = new string('x', 4096) }, stream));
+        }
+
+        private sealed class FailFirstWriteStream : MemoryStream {
+            private bool _failed;
+
+            public override void Write(byte[] buffer, int offset, int count) {
+                if (!_failed) {
+                    _failed = true;
+                    throw new IOException("Simulated write failure.");
+                }
+
+                base.Write(buffer, offset, count);
+            }
+        }
+
+        private class StorageBase {
+            public StorageBase Self { get; set; }
+        }
+
+        private sealed class StorageDerived : StorageBase {
+            public string Extra { get; set; }
+        }
+
+        [Fact]
+        public void StorageSerializer_SubclassHonorsStringSerializeOverride() {
+            var serializer = new CustomStorageSerializer();
+            using var stream = new MemoryStream();
+
+            serializer.Serialize(new Event { Message = "not the stored representation" }, stream);
+
+            Assert.Equal("custom-disk-format", Encoding.UTF8.GetString(stream.ToArray()));
+            Assert.True(stream.CanRead);
+        }
+
+        [Fact]
+        public void StorageSerializer_SubclassHonorsStringDeserializeOverride() {
+            var serializer = new CustomStorageSerializer();
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes("custom-disk-format"));
+
+            var restored = serializer.Deserialize<Event>(stream);
+
+            Assert.Equal("custom-disk-format", restored.Message);
+            Assert.True(stream.CanRead);
+        }
+
+        private sealed class CustomStorageSerializer : DefaultJsonSerializer {
+            public override string Serialize(object model, string[] exclusions = null, int maxDepth = 10, bool continueOnSerializationError = true) {
+                return "custom-disk-format";
+            }
+
+            public override object Deserialize(string json, Type type) {
+                return new Event { Message = json };
+            }
         }
 
         [Fact]
