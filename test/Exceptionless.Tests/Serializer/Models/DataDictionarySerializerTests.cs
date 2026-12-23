@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Text.Json;
 using Exceptionless.Models;
 using Exceptionless.Tests.Serializer;
 using Xunit;
@@ -106,6 +108,57 @@ namespace Exceptionless.Tests.Serializer.Models {
 
             // Assert
             Assert.Equal(expected, data["items"]);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(10)]
+        public void Serialize_DataDictionary_DuplicateAddPreservesStructuredValue(int maxDepth) {
+            var serializer = new Exceptionless.Serializer.DefaultJsonSerializer();
+            var data = (DataDictionary)serializer.Deserialize(NestedObjectJson, typeof(DataDictionary));
+
+            Assert.Throws<ArgumentException>(() => data.Add("nested", "duplicate"));
+
+            using var doc = JsonDocument.Parse(serializer.Serialize(data, maxDepth: maxDepth));
+            Assert.Equal(JsonValueKind.Object, doc.RootElement.GetProperty("nested").ValueKind);
+            Assert.Equal("val", doc.RootElement.GetProperty("nested").GetProperty("key").GetString());
+        }
+
+        [Theory]
+        [InlineData(false, 0)]
+        [InlineData(false, 10)]
+        [InlineData(true, 0)]
+        [InlineData(true, 10)]
+        public void Serialize_DataDictionary_BaseAndInterfaceReplacementStaysLiteral(bool useInterface, int maxDepth) {
+            var serializer = new Exceptionless.Serializer.DefaultJsonSerializer();
+            var data = (DataDictionary)serializer.Deserialize(NestedObjectJson, typeof(DataDictionary));
+            var literal = new string(((string)data["nested"]).ToCharArray());
+
+            if (useInterface)
+                ((IDictionary<string, object>)data)["nested"] = literal;
+            else
+                ((Dictionary<string, object>)data)["nested"] = literal;
+
+            using var doc = JsonDocument.Parse(serializer.Serialize(data, maxDepth: maxDepth));
+            Assert.Equal(JsonValueKind.String, doc.RootElement.GetProperty("nested").ValueKind);
+            Assert.Equal(literal, doc.RootElement.GetProperty("nested").GetString());
+        }
+
+        [Fact]
+        public void Serialize_DataDictionary_LiteralJsonString_RemainsString() {
+            // Regression test: literal string values that happen to look like JSON
+            // must stay strings on the wire. Only values produced from complex objects
+            // should be emitted as raw JSON.
+            var data = new DataDictionary {
+                ["payload"] = """{"a":1}""",
+                ["items"] = """[1,2]"""
+            };
+
+            string json = Serialize(data);
+
+            using var doc = JsonDocument.Parse(json);
+            Assert.Equal("""{"a":1}""", doc.RootElement.GetProperty("payload").GetString());
+            Assert.Equal("[1,2]", doc.RootElement.GetProperty("items").GetString());
         }
     }
 }

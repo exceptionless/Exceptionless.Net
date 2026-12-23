@@ -44,7 +44,7 @@ namespace Exceptionless.Tests {
 
             var builder = client.CreateEvent().AddObject(account, "Account", excludedPropertyNames: new[] { "Pin" });
 
-            Assert.Equal("{\"Name\":\"Alice\"}", builder.Target.Data["Account"]);
+            Assert.Equal("{\"name\":\"Alice\"}", builder.Target.Data["Account"]);
         }
 
         [Fact]

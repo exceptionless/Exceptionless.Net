@@ -8,11 +8,11 @@ using System.Net.Http.Headers;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Exceptionless.Configuration;
 using Exceptionless.Dependency;
 using Exceptionless.Extensions;
-using Exceptionless.Json.Linq;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Submission.Net;
@@ -175,11 +175,13 @@ namespace Exceptionless.Submission {
             var certData = new CertificateData(sender, certificate, chain, sslPolicyErrors);
             return callback(certData);
         }
+
 #else
         private static bool Validate(HttpRequestMessage httpRequestMessage, X509Certificate2 certificate, X509Chain chain, SslPolicyErrors sslPolicyErrors, Func<CertificateData, bool> callback) {
             var certData = new CertificateData(httpRequestMessage, certificate, chain, sslPolicyErrors);
             return callback(certData);
         }
+
 #endif
 
         private async Task<string> GetResponseMessageAsync(HttpResponseMessage response) {
@@ -189,6 +191,7 @@ namespace Exceptionless.Submission {
             int statusCode = (int)response.StatusCode;
             if (statusCode == 401)
                 return "401 Unauthorized.";
+
             if (statusCode == 404)
                 return "404 Page not found.";
 
@@ -197,8 +200,10 @@ namespace Exceptionless.Submission {
 
             if (responseText.Trim().StartsWith("{")) {
                 try {
-                    var responseJson = JObject.Parse(responseText);
-                    message = responseJson["message"].Value<string>();
+                    using (var doc = JsonDocument.Parse(responseText)) {
+                        if (doc.RootElement.TryGetProperty("message", out var messageProp))
+                            message = messageProp.GetString();
+                    }
                 } catch { }
             }
 
