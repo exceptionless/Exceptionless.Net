@@ -7,14 +7,14 @@ using Exceptionless.Json.Serialization;
 
 namespace Exceptionless.Serializer {
     public class DefaultJsonSerializer : IJsonSerializer, IStorageSerializer {
-        private static readonly Encoding _utf8NoBom = new UTF8Encoding(false, true);
+        private static readonly Encoding _utf8NoBom = new UTF8Encoding(false, false);
         private static readonly EventHandler<Json.Serialization.ErrorEventArgs> _ignoreErrorHandler = (sender, args) => { args.ErrorContext.Handled = true; };
 
         private readonly JsonSerializerSettings _serializerSettings;
         private readonly JsonSerializerSettings _serializerSettingsIgnoreErrors;
 
         public DefaultJsonSerializer() {
-            var contractResolver = new ExceptionlessContractResolver();
+            var contractResolver = new DefaultContractResolver();
             var converters = new JsonConverter[] {
                 new StringEnumConverter(),
                 new DataDictionaryConverter(),
@@ -43,18 +43,9 @@ namespace Exceptionless.Serializer {
         }
 
         public virtual void Serialize<T>(T data, Stream outputStream) {
-            if (GetType() != typeof(DefaultJsonSerializer)) {
-                using (var writer = new StreamWriter(outputStream, _utf8NoBom, 1024, true)) {
-                    writer.Write(Serialize(data));
-                }
-
-                return;
+            using (var writer = new StreamWriter(outputStream, new UTF8Encoding(false, true), 1024, true)) {
+                writer.Write(Serialize(data));
             }
-
-            if (data == null)
-                return;
-
-            SerializeToStream(data, outputStream);
         }
 
         internal void SerializeToStream(object model, Stream outputStream, string[] exclusions = null, int maxDepth = 10, bool continueOnSerializationError = true) {

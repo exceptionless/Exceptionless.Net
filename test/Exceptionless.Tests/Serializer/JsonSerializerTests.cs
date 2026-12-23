@@ -664,6 +664,28 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
+        public void StorageSerializer_WriteFailureShouldPropagate() {
+            var serializer = new DefaultJsonSerializer();
+            using var stream = new FailFirstWriteStream();
+            var ev = new Event { Message = new string('x', 4096) };
+
+            Assert.Throws<IOException>(() => serializer.Serialize(ev, stream));
+        }
+
+        private sealed class FailFirstWriteStream : MemoryStream {
+            private bool _failed;
+
+            public override void Write(byte[] buffer, int offset, int count) {
+                if (!_failed) {
+                    _failed = true;
+                    throw new IOException("Simulated write failure.");
+                }
+
+                base.Write(buffer, offset, count);
+            }
+        }
+
+        [Fact]
         public void StorageSerializer_SubclassOverrides_ShouldHonorOverriddenSerializeAndDeserialize() {
             var serializer = new TrackingStorageJsonSerializer();
             var ev = new Event { Type = Event.KnownTypes.Log, Message = "Override" };

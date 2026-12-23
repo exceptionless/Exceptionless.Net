@@ -79,7 +79,7 @@ namespace Exceptionless.Tests.Storage {
             const string queueName = "test";
 
             IJsonSerializer serializer = new DefaultJsonSerializer();
-            var ev = new Event { Type = Event.KnownTypes.Log, Message = "test" };
+            var ev = new Event { Type = Event.KnownTypes.Log, Message = "test", ReferenceId = "queued-event" };
             storage.Enqueue(queueName, ev);
             storage.SaveObject("test.txt", "test");
             Assert.Contains(storage.GetObjectList(), f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.EndsWith("0.json"));
@@ -125,7 +125,9 @@ namespace Exceptionless.Tests.Storage {
             Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.EndsWith("3.json")));
 
             batch = storage.GetEventBatch(queueName);
-            Assert.Single(batch);
+            var recovered = Assert.Single(batch).Item2;
+            Assert.Equal(ev.ReferenceId, recovered.ReferenceId);
+            Assert.Equal(ev.Message, recovered.Message);
             Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.EndsWith("4.json.x")));
             storage.DeleteBatch(batch);
             Assert.Empty(storage.GetQueueFiles(queueName));

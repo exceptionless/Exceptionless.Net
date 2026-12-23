@@ -45,6 +45,22 @@ namespace Exceptionless.Tests.Storage {
         }
 
         [Fact]
+        public void RenameObject_OldestObject_RemainsOldest() {
+            var storage = new InMemoryObjectStorage(2);
+            storage.SaveObject("1.json", "1");
+            storage.SaveObject("2.json", "2");
+
+            storage.RenameObject("1.json", "1.json.x");
+            Assert.Equal("1", storage.GetObject<string>("1.json.x"));
+            storage.SaveObject("3.json", "3");
+
+            Assert.Equal(2, storage.Count);
+            Assert.False(storage.Exists("1.json.x"));
+            Assert.True(storage.Exists("2.json"));
+            Assert.True(storage.Exists("3.json"));
+        }
+
+        [Fact]
         public void GetObjectList_WildcardPatterns_MatchesExpectedKeys() {
             var storage = new InMemoryObjectStorage(10);
             storage.SaveObject("q/a.0.json", "a");
