@@ -113,6 +113,9 @@ namespace Exceptionless {
 
         private static int Append(int hash, int value) => unchecked((hash * 397) ^ value);
 
+        /// <summary>
+        /// The hashcode is calculated based on hash of each item regardless of order.
+        /// </summary>
         public static int GetCollectionHashCode<T>(this IEnumerable<T> source) {
             int seed = HashSeed<T>.Value;
             int count = (source as ICollection<T>)?.Count ?? -1;
@@ -128,6 +131,9 @@ namespace Exceptionless {
             return hashes.Combine(seed);
         }
 
+        /// <summary>
+        /// The hashcode is calculated based on hash of each item regardless of order.
+        /// </summary>
         public static int GetCollectionHashCode<TValue>(this IDictionary<string, TValue> source, ISet<string> exclusions = null) {
             int seed = HashSeed<TValue>.Value;
             int count = source.Count;
