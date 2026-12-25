@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Security;
 using System.Threading;
 using Exceptionless.Dependency;
@@ -41,7 +40,7 @@ namespace Exceptionless {
             return ToErrorModelInternal(exception, client);
         }
 
-        private static Error ToErrorModelInternal(Exception exception, ExceptionlessClient client, Dictionary<Assembly, int> moduleIds = null, bool isInner = false) {
+        private static Error ToErrorModelInternal(Exception exception, ExceptionlessClient client, List<Assembly> moduleAssemblies = null, bool isInner = false) {
             var log = client.Configuration.Resolver.GetLog();
             Type type = exception.GetType();
             string typeName = type.GetTypeDisplayName();
@@ -52,11 +51,11 @@ namespace Exceptionless {
             };
 
             if (!isInner && client.Configuration.IncludeModules) {
-                moduleIds = new Dictionary<Assembly, int>(Volatile.Read(ref _lastScan).FileCount, AssemblyReferenceComparer.Instance);
-                error.Modules = GetLoadedModules(log, moduleIds: moduleIds);
+                moduleAssemblies = new List<Assembly>();
+                error.Modules = GetLoadedModules(log, moduleAssemblies: moduleAssemblies);
             }
 
-            error.PopulateStackTrace(moduleIds, exception, log);
+            error.PopulateStackTrace(moduleAssemblies, exception, log);
 
             try {
                 PropertyInfo info = type.GetProperty("HResult", BindingFlags.Public | BindingFlags.Instance);
@@ -70,7 +69,7 @@ namespace Exceptionless {
             try {
                 if (exception.TargetSite is not null) {
                     error.TargetMethod = new Method();
-                    error.TargetMethod.PopulateMethod(moduleIds, exception.TargetSite);
+                    error.TargetMethod.PopulateMethod(moduleAssemblies, exception.TargetSite);
                 }
             } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error populating TargetMethod: {ex.Message}");
@@ -122,7 +121,7 @@ namespace Exceptionless {
             }
 
             if (exception.InnerException is not null)
-                error.Inner = ToErrorModelInternal(exception.InnerException, client, moduleIds, isInner: true);
+                error.Inner = ToErrorModelInternal(exception.InnerException, client, moduleAssemblies, isInner: true);
 
             return error;
         }
@@ -147,9 +146,9 @@ namespace Exceptionless {
         }
 
         /// <summary>
-        /// Assigns event-local module IDs and optionally indexes them by assembly instance.
+        /// Assigns event-local module IDs and optionally records the matching assemblies in the same order.
         /// </summary>
-        internal static ModuleCollection GetLoadedModules(IExceptionlessLog log, bool includeSystem = false, bool includeDynamic = false, Dictionary<Assembly, int> moduleIds = null) {
+        internal static ModuleCollection GetLoadedModules(IExceptionlessLog log, bool includeSystem = false, bool includeDynamic = false, List<Assembly> moduleAssemblies = null) {
             var modules = new ModuleCollection();
             try {
                 var previous = Volatile.Read(ref _lastScan);
@@ -158,6 +157,9 @@ namespace Exceptionless {
                 var current = new ModuleMetadataReader(capacity, includeSystem);
                 var entryAssembly = Assembly.GetEntryAssembly();
 
+                if (moduleAssemblies is not null && moduleAssemblies.Capacity < assemblies.Length)
+                    moduleAssemblies.Capacity = assemblies.Length;
+
                 foreach (Assembly assembly in assemblies) {
                     var module = TryGetModuleInfo(assembly, entryAssembly, log, includeDynamic, current, previous);
                     if (module is null)
@@ -165,7 +167,7 @@ namespace Exceptionless {
 
                     module.ModuleId = modules.Count + 1;
                     modules.Add(module);
-                    moduleIds?.Add(assembly, module.ModuleId);
+                    moduleAssemblies?.Add(assembly);
                 }
 
                 // A published scan is read-only. Discard ours if another capture already replaced it.
@@ -177,7 +179,7 @@ namespace Exceptionless {
             return modules;
         }
 
-        private static void PopulateStackTrace(this Error error, Dictionary<Assembly, int> moduleIds, Exception exception, IExceptionlessLog log) {
+        private static void PopulateStackTrace(this Error error, List<Assembly> moduleAssemblies, Exception exception, IExceptionlessLog log) {
             StackFrame[] frames = null;
             try {
                 var st = new EnhancedStackTrace(exception);
@@ -208,7 +210,7 @@ namespace Exceptionless {
                 }
 
                 try {
-                    stackFrame.PopulateMethod(moduleIds, frame.GetMethod());
+                    stackFrame.PopulateMethod(moduleAssemblies, frame.GetMethod());
                 } catch (Exception ex) {
                     log.Error(typeof(ExceptionlessClient), ex, $"Error populating StackFrame method info: {ex.Message}");
                 }
@@ -217,7 +219,7 @@ namespace Exceptionless {
             }
         }
 
-        private static void PopulateMethod(this Method method, Dictionary<Assembly, int> moduleIds, MethodBase methodBase) {
+        private static void PopulateMethod(this Method method, List<Assembly> moduleAssemblies, MethodBase methodBase) {
             if (methodBase is null)
                 return;
 
@@ -256,18 +258,26 @@ namespace Exceptionless {
                 method.Parameters.Add(parm);
             }
 
-            method.ModuleId = moduleIds is not null && methodBase.Module?.Assembly is { } assembly && moduleIds.TryGetValue(assembly, out int id)
-                ? id
-                : -1;
+            method.ModuleId = GetModuleId(moduleAssemblies, methodBase);
         }
 
-        // Different load contexts can share the same DLL.
-        private sealed class AssemblyReferenceComparer : IEqualityComparer<Assembly> {
-            public static readonly AssemblyReferenceComparer Instance = new();
+        /// <summary>
+        /// Matches the exact assembly instance because different load contexts can share the same DLL.
+        /// </summary>
+        private static int GetModuleId(List<Assembly> moduleAssemblies, MethodBase method) {
+            if (moduleAssemblies is null)
+                return -1;
 
-            public bool Equals(Assembly x, Assembly y) => ReferenceEquals(x, y);
+            var assembly = method.Module?.Assembly;
+            if (assembly is null)
+                return -1;
 
-            public int GetHashCode(Assembly assembly) => RuntimeHelpers.GetHashCode(assembly);
+            for (int i = 0; i < moduleAssemblies.Count; i++) {
+                if (ReferenceEquals(moduleAssemblies[i], assembly))
+                    return i + 1;
+            }
+
+            return -1;
         }
 
         public static Module ToModuleInfo(this System.Reflection.Module module) {

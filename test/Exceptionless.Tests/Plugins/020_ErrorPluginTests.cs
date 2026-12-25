@@ -422,7 +422,8 @@ namespace Exceptionless.Tests.Plugins {
 #endif
 
         [Fact]
-        public void ModuleDataIsIsolatedAcrossReports() {
+        public void ToErrorModel_WhenModuleDataIsChanged_DoesNotAffectLaterReports() {
+            // Arrange
             using var client = new ExceptionlessClient();
             var first = new Exception().ToErrorModel(client);
             var name = typeof(ErrorPluginTests).Assembly.GetName().Name;
@@ -430,7 +431,10 @@ namespace Exceptionless.Tests.Plugins {
             module.ModuleId = -42;
             module.Data["report-only"] = true;
 
+            // Act
             var second = new Exception().ToErrorModel(client);
+
+            // Assert
             var other = Assert.Single(second.Modules, m => m.Name == name);
             Assert.Equal(-42, module.ModuleId);
             Assert.DoesNotContain("report-only", other.Data.Keys);
@@ -440,11 +444,16 @@ namespace Exceptionless.Tests.Plugins {
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void InnerFramesUseTheOuterReportsModuleIds(bool includeModules) {
+        public void ToErrorModel_WithInnerException_UsesTheOuterReportsModuleIds(bool includeModules) {
+            // Arrange
             using var client = new ExceptionlessClient();
             client.Configuration.IncludeModules = includeModules;
             Exception inner = Record.Exception((Action)(() => throw new InvalidOperationException()));
+
+            // Act
             var error = new Exception("outer", inner).ToErrorModel(client);
+
+            // Assert
             var frame = error.Inner.StackTrace[0];
             if (includeModules)
                 Assert.Equal(typeof(ErrorPluginTests).Assembly.GetName().Name, error.Modules[frame.ModuleId - 1].Name);
