@@ -175,6 +175,24 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
+        public void Run_EventsWithDifferentPostData_OnlyMergesIdenticalBodies() {
+            // Arrange
+            var client = CreateClient();
+            string[] bodies = { "{\"id\":1}", "{\"id\":2}", "{\"id\":1}", "{\"id\":3}", "{\"id\":1}" };
+            var contexts = bodies.Select(body => CreateRequestContext(client, "text/html", body)).ToList();
+
+            // Act
+            using (var duplicateCheckerPlugin = new DuplicateCheckerPlugin(TimeSpan.FromSeconds(60))) {
+                foreach (var context in contexts)
+                    duplicateCheckerPlugin.Run(context);
+            }
+
+            // Assert
+            Assert.Equal(new[] { false, false, true, false, true }, contexts.Select(c => c.Cancel));
+            Assert.Equal(2, contexts[2].Event.Count);
+        }
+
+        [Fact]
         public void Run_IdenticalExceptionsWithArrayData_MergesDuplicates() {
             // Arrange
             var client = CreateClient();
@@ -199,11 +217,12 @@ namespace Exceptionless.Tests.Plugins {
             Assert.Equal(2, contexts[1].Event.Count);
         }
 
-        private static EventPluginContext CreateRequestContext(ExceptionlessClient client, string accept) {
+        private static EventPluginContext CreateRequestContext(ExceptionlessClient client, string accept, object postData = null) {
             var ev = new Event { Type = Event.KnownTypes.Log, Message = "test" };
             ev.Data[Event.KnownDataKeys.RequestInfo] = new RequestInfo {
-                HttpMethod = "GET",
+                HttpMethod = postData == null ? "GET" : "POST",
                 Path = "/test",
+                PostData = postData,
                 Headers = new Dictionary<string, string[]> { { "Accept", new[] { accept } } }
             };
 

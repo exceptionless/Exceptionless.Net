@@ -56,6 +56,34 @@ namespace Exceptionless.Tests.Extensions {
             Assert.Equal(2, distinctRequests);
         }
 
+        [Fact]
+        public void GetHashCode_DifferentPostDataStrings_OnlyGroupsEqualValues() {
+            // Arrange
+            var requests = new[] { "{\"id\":1}", "{\"id\":1}", "{\"id\":2}" }.Select(body => new RequestInfo { HttpMethod = "POST", PostData = body }).ToArray();
+
+            // Act
+            int distinctHashes = requests.Select(r => r.GetHashCode()).Distinct().Count();
+            int distinctRequests = requests.Distinct().Count();
+
+            // Assert
+            Assert.Equal(2, distinctHashes);
+            Assert.Equal(2, distinctRequests);
+        }
+
+        [Fact]
+        public void GetHashCode_DifferentPostDataForms_OnlyGroupsEqualValues() {
+            // Arrange
+            var requests = new[] { "1", "1", "2" }.Select(id => new RequestInfo { HttpMethod = "POST", PostData = new Dictionary<string, string> { { "id", id } } }).ToArray();
+
+            // Act
+            int distinctHashes = requests.Select(r => r.GetHashCode()).Distinct().Count();
+            int distinctRequests = requests.Distinct().Count();
+
+            // Assert
+            Assert.Equal(2, distinctHashes);
+            Assert.Equal(2, distinctRequests);
+        }
+
         [Theory]
         [InlineData("array")]
         [InlineData("nested array")]

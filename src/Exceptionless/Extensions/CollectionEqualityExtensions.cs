@@ -125,7 +125,7 @@ namespace Exceptionless {
         /// <summary>
         /// Compares arrays, lists and dictionaries by content and everything else with <see cref="object.Equals(object)" />.
         /// </summary>
-        private static bool ValueEquals(object source, object other, int depth = 0) {
+        internal static bool ValueEquals(object source, object other, int depth = 0) {
             if (ReferenceEquals(source, other))
                 return true;
 
@@ -167,7 +167,7 @@ namespace Exceptionless {
         /// <summary>
         /// Hashes arrays and lists by content in order, dictionaries by content regardless of order and everything else with <see cref="object.GetHashCode" />.
         /// </summary>
-        private static int GetValueHashCode(object value, int depth = 0) {
+        internal static int GetValueHashCode(object value, int depth = 0) {
             if (value == null)
                 return 0;
 
