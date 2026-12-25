@@ -180,7 +180,7 @@ namespace Exceptionless {
         }
 
         private static void PopulateStackTrace(this Error error, List<Assembly> moduleAssemblies, Exception exception, IExceptionlessLog log) {
-            StackFrame[] frames = null;
+            EnhancedStackFrame[] frames = null;
             try {
                 var st = new EnhancedStackTrace(exception);
                 frames = st.GetFrames();
@@ -193,7 +193,7 @@ namespace Exceptionless {
                 return;
             }
 
-            foreach (StackFrame frame in frames) {
+            foreach (var frame in frames) {
                 var stackFrame = new Models.Data.StackFrame {
                     LineNumber = frame.GetFileLineNumber(),
                     Column = frame.GetFileColumnNumber(),

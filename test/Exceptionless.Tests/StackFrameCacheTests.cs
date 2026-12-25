@@ -26,19 +26,28 @@ namespace Exceptionless.Tests {
         private static void Visible(string value) { }
 
         [Fact]
-        public void HiddenMethodRemainsVisibleOnlyAtTheEnd() {
+        public void GetFrames_WithHiddenMethod_ShowsItOnlyAsTheLastFrame() {
+            // Arrange
             var hidden = new Frame(nameof(Hidden));
             var visible = new Frame(nameof(Visible));
+
+            // Act
             var frames = EnhancedStackTrace.GetFrames(new Trace(hidden, visible, hidden));
+            var framesWithoutTrailingHidden = EnhancedStackTrace.GetFrames(new Trace(hidden, visible));
+
+            // Assert
             Assert.Equal(2, frames.Count);
             Assert.Equal(nameof(Visible), frames[0].MethodInfo.Name);
             Assert.Equal(nameof(Hidden), frames[1].MethodInfo.Name);
-            Assert.Single(EnhancedStackTrace.GetFrames(new Trace(hidden, visible)));
+            Assert.Single(framesWithoutTrailingHidden);
         }
 
         [Fact]
-        public void ConcurrentTracesHaveIndependentRecursionCounts() {
+        public void GetFrames_WithConcurrentTraces_KeepsRecursionCountsSeparate() {
+            // Arrange
             var frame = new Frame(nameof(Visible));
+
+            // Act & Assert
             Parallel.For(0, 100, i => {
                 var trace = i % 2 == 0 ? new Trace(frame, frame, frame) : new Trace(frame);
                 var result = Assert.Single(EnhancedStackTrace.GetFrames(trace));

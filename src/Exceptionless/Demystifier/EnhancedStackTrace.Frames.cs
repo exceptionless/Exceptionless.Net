@@ -66,11 +66,8 @@ namespace System.Diagnostics
                         continue;
                     }
 
-                    if (!MethodCache.TryGetValue(method, out var resolvedMethod))
-                    {
-                        resolvedMethod = MethodCache.GetValue(method, static key =>
-                            ShowInStackTrace(key) ? GetMethodDisplayString(key) : HiddenMethod);
-                    }
+                    var resolvedMethod = MethodCache.GetValue(method, static key =>
+                        ShowInStackTrace(key) ? GetMethodDisplayString(key) : HiddenMethod);
 
                     // A hidden method is still displayed when it is the last frame.
                     if (resolvedMethod == HiddenMethod)
