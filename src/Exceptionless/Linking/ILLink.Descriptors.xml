@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Embedded in the assembly so that trimming and Native AOT keep what the serializer finds through reflection. -->
+<linker>
+  <assembly fullname="Exceptionless">
+    <namespace fullname="Exceptionless.Models" />
+    <namespace fullname="Exceptionless.Models.Collections" />
+    <namespace fullname="Exceptionless.Models.Data" />
+    <type fullname="Exceptionless.Json.Serialization.SnakeCaseNamingStrategy" />
+    <type fullname="Exceptionless.Json.Utilities.CollectionWrapper`1" />
+    <type fullname="Exceptionless.Json.Utilities.DictionaryWrapper`2" />
+  </assembly>
+</linker>

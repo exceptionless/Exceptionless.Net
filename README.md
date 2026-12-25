@@ -12,6 +12,32 @@ The definition of the word exceptionless is: to be without exception. [Exception
 
 Refer to the Exceptionless documentation here: [Exceptionless Docs](https://exceptionless.com/docs/).
 
+## Trimming and Native AOT
+
+Apps published with `PublishTrimmed` or `PublishAot` can use the `Exceptionless` package without a `TrimmerRootAssembly` entry.
+We test this with [a small app](test/Exceptionless.NativeAotTest/Program.cs) on Linux x64 and .NET 10. We have not tested the other
+Exceptionless packages, such as `Exceptionless.MessagePack` and `Exceptionless.AspNetCore`.
+
+These limitations remain:
+
+- **Your own types can lose data.** The client reads their properties through reflection, and trimming removes properties that nothing
+  else uses. This affects objects you attach to an event and the extra properties of custom exceptions. Attach a
+  `Dictionary<string, object>` instead, or keep the properties by adding this to a method that your app calls:
+
+  ```csharp
+  [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Order))]
+  ```
+
+- **Plugins and services need dependencies that the client can create.** `AddPlugin<T>()` and `Resolver.Register<TService, TImplementation>()`
+  keep the constructors of the type you pass, but not those of the classes its constructor asks for. Register those classes too, or
+  create the plugin yourself with `AddPlugin("key", 10, config => new MyPlugin(...))`. If the client can't create something, it logs an
+  error instead of throwing. Without that plugin the event is still sent, but without a queue it is lost.
+- **Stack traces have less detail with Native AOT.** They have no parameter names and, on Linux, no file names or line numbers. A type
+  nested in another type can appear as part of the namespace. With `StackTraceSupport` set to `false`, frames only contain addresses.
+- **The module list is empty with Native AOT**, because the app has no separate assembly files.
+- **Publishing reports trim and AOT warnings for `Exceptionless`** (IL2104, IL3000, IL3002 and IL3053). Add them to `NoWarn` if your
+  build treats warnings as errors.
+
 ## Getting Started (Development)
 
 All of our [.NET clients can be installed](https://www.nuget.org/profiles/exceptionless?showAllPackages=True) via the [NuGet package manager](https://docs.nuget.org/consume/Package-Manager-Dialog).

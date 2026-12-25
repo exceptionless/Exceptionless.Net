@@ -111,6 +111,15 @@ namespace Exceptionless.Plugins.Default {
             }
 
             public void Resubmit() {
+                try {
+                    Enqueue();
+                } catch (Exception ex) {
+                    // This runs on a timer thread, where an unhandled exception ends the process.
+                    _context.Log.FormattedError(_logSourceType, ex, "An error occurred while submitting a duplicate event: {0}", ex.Message);
+                }
+            }
+
+            private void Enqueue() {
                 _context.Event.Count = _count;
 
                 // ensure all required data
