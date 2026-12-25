@@ -19,6 +19,7 @@ namespace Exceptionless.Queue {
         private readonly TimeSpan _processQueueInterval = TimeSpan.FromSeconds(10);
         private DateTime? _suspendProcessingUntil;
         private DateTime? _discardQueuedItemsUntil;
+        private int _activePasses;
 
         public DefaultEventQueue(ExceptionlessConfiguration config, IExceptionlessLog log, ISubmissionClient client, IObjectStorage objectStorage, IJsonSerializer serializer): this(config, log, client, objectStorage, serializer, null, null) {}
 
@@ -49,11 +50,13 @@ namespace Exceptionless.Queue {
                 return;
             }
 
+            bool isOnlyPass = Interlocked.Increment(ref _activePasses) == 1;
             try {
                 _log.Trace(typeof(DefaultEventQueue), "Processing queue...");
                 string queueName = _config.GetQueueName();
                 _storage.CleanupQueueFiles(queueName, _config.QueueMaxAge, _config.QueueMaxAttempts);
-                _storage.ReleaseStaleLocks(queueName);
+                if (isOnlyPass)
+                    ReleaseStaleLocks(queueName);
 
                 DateTime maxCreatedDate = DateTime.Now;
                 int batchSize = _config.SubmissionBatchSize;
@@ -123,6 +126,8 @@ namespace Exceptionless.Queue {
             } catch (Exception ex) {
                 _log.Error(typeof(DefaultEventQueue), ex, String.Concat("An error occurred processing the queue: ", ex.Message));
                 SuspendProcessing();
+            } finally {
+                Interlocked.Decrement(ref _activePasses);
             }
         }
 
@@ -135,6 +140,19 @@ namespace Exceptionless.Queue {
             } catch (Exception ex) {
                 _log.Error(typeof(DefaultEventQueue), ex, String.Concat("An error occurred processing the queue: ", ex.Message));
             }
+        }
+
+        // Locks held by a running pass can look stale, so only a pass that is running alone may release them.
+        // Overlapping passes still send unlocked events, which a flush at shutdown relies on.
+        private void ReleaseStaleLocks(string queueName) {
+            var staleLocks = _storage.GetStaleLocks(queueName);
+
+            // A pass that started during the lookup may own some of these locks.
+            if (Volatile.Read(ref _activePasses) > 1)
+                return;
+
+            foreach (var file in staleLocks)
+                _storage.ReleaseFile(file);
         }
 
         public void SuspendProcessing(TimeSpan? duration = null, bool discardFutureQueuedItems = false, bool clearQueue = false) {

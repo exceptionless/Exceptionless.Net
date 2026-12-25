@@ -85,12 +85,14 @@ namespace Exceptionless.Extensions {
         }
 
         public static void ReleaseStaleLocks(this IObjectStorage storage, string queueName, TimeSpan? maxLockAge = null) {
-            if (!maxLockAge.HasValue)
-                maxLockAge = TimeSpan.FromHours(1);
-
-            var files = storage.GetObjectList(Path.Combine(queueName, "q", "*.x"), 500).ToList();
-            foreach (var file in files.Where(f => f.Modified < DateTime.Now.Subtract(maxLockAge.Value)))
+            foreach (var file in storage.GetStaleLocks(queueName, maxLockAge))
                 storage.ReleaseFile(file);
+        }
+
+        // Locking renames the file, which may not update its modified time, so a lock on an old event can look stale right away.
+        internal static ICollection<ObjectInfo> GetStaleLocks(this IObjectStorage storage, string queueName, TimeSpan? maxLockAge = null) {
+            var maxModifiedDate = DateTime.Now.Subtract(maxLockAge ?? TimeSpan.FromHours(1));
+            return storage.GetObjectList(Path.Combine(queueName, "q", "*.x"), 500).Where(f => f.Modified < maxModifiedDate).ToList();
         }
 
         public static IList<Tuple<ObjectInfo, Event>> GetEventBatch(this IObjectStorage storage, string queueName, int batchSize = 50, DateTime? maxCreatedDate = null) {
