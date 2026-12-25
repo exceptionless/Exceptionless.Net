@@ -14,6 +14,7 @@ namespace Exceptionless.Plugins.Default {
         private readonly Queue<Tuple<int, DateTimeOffset>> _processed = new Queue<Tuple<int, DateTimeOffset>>();
         private readonly Queue<MergedEvent> _mergedEvents = new Queue<MergedEvent>();
         private readonly object _lock = new object();
+        private readonly object _resubmitLock = new object();
         private readonly TimeSpan _interval;
         private Timer _timer;
 
@@ -72,7 +73,19 @@ namespace Exceptionless.Plugins.Default {
         }
 
         private void OnTimer(object state) {
-            EnqueueMergedEvents();
+            TryEnqueueMergedEvents(TimeSpan.Zero);
+        }
+
+        private bool TryEnqueueMergedEvents(TimeSpan timeout) {
+            if (!Monitor.TryEnter(_resubmitLock, timeout))
+                return false;
+
+            try {
+                EnqueueMergedEvents();
+                return true;
+            } finally {
+                Monitor.Exit(_resubmitLock);
+            }
         }
 
         private void EnqueueMergedEvents() {
@@ -95,7 +108,10 @@ namespace Exceptionless.Plugins.Default {
                 _timer = null;
             }
 
-            EnqueueMergedEvents();
+            // Wait for a timer callback that is still submitting an event. The wait is limited,
+            // because a SubmittingEvent handler in that callback could be waiting for this thread.
+            if (!TryEnqueueMergedEvents(TimeSpan.FromSeconds(5)))
+                EnqueueMergedEvents();
         }
 
         private class MergedEvent {

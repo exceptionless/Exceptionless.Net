@@ -8,6 +8,7 @@ using Exceptionless.Dependency;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Plugins;
+using Exceptionless.Plugins.Default;
 using Exceptionless.Queue;
 using Exceptionless.Storage;
 using Exceptionless.Submission;
@@ -66,11 +67,12 @@ namespace Exceptionless.Tests {
             var firstCompleted = await Task.WhenAny(dispose, Task.Delay(200, TestContext.Current.CancellationToken));
             response.SetResult(new SubmissionResponse(202));
             await dispose;
+            int postedEvents = _submissionClient.PostedEvents;
+            await upload;
 
             // Assert
             Assert.NotSame(dispose, firstCompleted);
-            Assert.True(upload.IsCompleted);
-            Assert.Equal(1, _submissionClient.PostedEvents);
+            Assert.Equal(1, postedEvents);
         }
 
         [Fact]
@@ -132,6 +134,31 @@ namespace Exceptionless.Tests {
 
             // Assert
             Assert.Equal(new int?[] { null, 2 }, _submissionClient.Events.Select(e => e.Count).OrderBy(c => c));
+        }
+
+        [Fact]
+        public async Task Dispose_WhileTimerSubmitsMergedDuplicate_SendsIt() {
+            // Arrange
+            using var isSubmitting = new ManualResetEventSlim();
+            using var canContinue = new ManualResetEventSlim();
+            var client = CreateClient(c => c.AddPlugin(new DuplicateCheckerPlugin(TimeSpan.FromSeconds(1))));
+            client.SubmitLog("Test");
+            client.SubmitLog("Test");
+            client.SubmittingEvent += (sender, args) => {
+                isSubmitting.Set();
+                canContinue.Wait(TimeSpan.FromSeconds(10));
+            };
+            bool timerIsSubmitting = isSubmitting.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+            // Act
+            var dispose = Task.Run(() => Dispose(client), TestContext.Current.CancellationToken);
+            await Task.WhenAny(dispose, Task.Delay(200, TestContext.Current.CancellationToken));
+            canContinue.Set();
+            await dispose;
+
+            // Assert
+            Assert.True(timerIsSubmitting);
+            Assert.Equal(2, _submissionClient.PostedEvents);
         }
 
         [Fact]
