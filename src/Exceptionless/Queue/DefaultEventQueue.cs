@@ -15,7 +15,10 @@ namespace Exceptionless.Queue {
         private readonly ISubmissionClient _client;
         private readonly IObjectStorage _storage;
         private readonly IJsonSerializer _serializer;
+        private readonly object _lock = new object();
         private Timer _queueTimer;
+        private int _activePasses;
+        private readonly TimeSpan _queueStartDelay;
         private readonly TimeSpan _processQueueInterval = TimeSpan.FromSeconds(10);
         private DateTime? _suspendProcessingUntil;
         private DateTime? _discardQueuedItemsUntil;
@@ -31,7 +34,18 @@ namespace Exceptionless.Queue {
             if (processQueueInterval.HasValue)
                 _processQueueInterval = processQueueInterval.Value;
 
-            _queueTimer = new Timer(OnProcessQueueAsync, null, queueStartDelay ?? TimeSpan.FromSeconds(2), _processQueueInterval);
+            _queueStartDelay = queueStartDelay ?? TimeSpan.FromSeconds(2);
+            Start();
+        }
+
+        /// <summary>
+        /// Starts the queue timer, also after the queue was disposed.
+        /// </summary>
+        internal void Start() {
+            lock (_lock) {
+                if (_queueTimer == null)
+                    _queueTimer = new Timer(OnProcessQueueAsync, null, _queueStartDelay, _processQueueInterval);
+            }
         }
 
         public void Enqueue(Event ev) {
@@ -43,7 +57,42 @@ namespace Exceptionless.Queue {
             _storage.Enqueue(_config.GetQueueName(), ev);
         }
 
-        public async Task ProcessAsync() {
+        public Task ProcessAsync() {
+            lock (_lock)
+                _activePasses++;
+
+            return RunPassAsync();
+        }
+
+        private async Task RunPassAsync() {
+            try {
+                await ProcessQueueAsync().ConfigureAwait(false);
+            } finally {
+                lock (_lock) {
+                    _activePasses--;
+                    Monitor.PulseAll(_lock);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Waits for uploads that are already running. Processing the queue again does not wait for them, because it skips the events they locked.
+        /// </summary>
+        /// <returns>False if they did not finish in time.</returns>
+        internal bool WaitForActivePasses(TimeSpan timeout) {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            lock (_lock) {
+                while (_activePasses > 0) {
+                    var remaining = timeout - stopwatch.Elapsed;
+                    if (remaining <= TimeSpan.Zero || !Monitor.Wait(_lock, remaining))
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
+        private async Task ProcessQueueAsync() {
             if (!_config.Enabled) {
                 _log.Info(typeof(DefaultEventQueue), "Configuration is disabled. The queue will not be processed.");
                 return;
@@ -127,13 +176,24 @@ namespace Exceptionless.Queue {
         }
 
         private async void OnProcessQueueAsync(object state) {
-            if (IsQueueProcessingSuspended)
+            if (IsQueueProcessingSuspended || !TryStartTimerPass())
                 return;
 
             try {
-                await ProcessAsync().ConfigureAwait(false);
+                await RunPassAsync().ConfigureAwait(false);
             } catch (Exception ex) {
                 _log.Error(typeof(DefaultEventQueue), ex, String.Concat("An error occurred processing the queue: ", ex.Message));
+            }
+        }
+
+        private bool TryStartTimerPass() {
+            lock (_lock) {
+                // Disposing the timer doesn't cancel a callback that is already scheduled.
+                if (_queueTimer == null)
+                    return false;
+
+                _activePasses++;
+                return true;
             }
         }
 
@@ -143,7 +203,8 @@ namespace Exceptionless.Queue {
 
             _log.Info(typeof(DefaultEventQueue), $"Suspending processing for: {duration.Value}.");
             _suspendProcessingUntil = DateTime.Now.Add(duration.Value);
-            _queueTimer.Change(duration.Value, _processQueueInterval);
+            lock (_lock)
+                _queueTimer?.Change(duration.Value, _processQueueInterval);
 
             if (discardFutureQueuedItems)
                 _discardQueuedItemsUntil = DateTime.Now.Add(duration.Value);
@@ -178,12 +239,14 @@ namespace Exceptionless.Queue {
             get { return _discardQueuedItemsUntil.HasValue && _discardQueuedItemsUntil.Value > DateTime.Now; }
         }
 
+        /// <summary>
+        /// Stops the queue timer. Queued events are kept and can still be sent with <see cref="ProcessAsync" />.
+        /// </summary>
         public void Dispose() {
-            if (_queueTimer == null)
-                return;
-
-            _queueTimer.Dispose();
-            _queueTimer = null;
+            lock (_lock) {
+                _queueTimer?.Dispose();
+                _queueTimer = null;
+            }
         }
     }
 }

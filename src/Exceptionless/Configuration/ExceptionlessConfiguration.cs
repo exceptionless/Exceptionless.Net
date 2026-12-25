@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Threading;
 using Exceptionless.Dependency;
 using Exceptionless.Plugins;
 using Exceptionless.Plugins.Default;
@@ -498,6 +499,28 @@ namespace Exceptionless {
         public void RemovePlugin(string key) {
             if (_plugins.TryRemove(key, out var plugin))
                 plugin.Dispose();
+        }
+
+        private int _clientCount;
+
+        internal void AddClient() {
+            Interlocked.Increment(ref _clientCount);
+        }
+
+        /// <summary>
+        /// Disposes the plugins if this was the last client that uses this configuration.
+        /// </summary>
+        internal void RemoveClient() {
+            if (Interlocked.Decrement(ref _clientCount) > 0)
+                return;
+
+            foreach (var plugin in Plugins) {
+                try {
+                    plugin.Dispose();
+                } catch (Exception ex) {
+                    Resolver.GetLog().Error(typeof(ExceptionlessConfiguration), ex, $"An error occurred while disposing plugin: {plugin.Key}");
+                }
+            }
         }
 
         private int GetPriority(Type type) {

@@ -1,4 +1,6 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Logging;
 using Xunit;
@@ -28,6 +30,24 @@ namespace Exceptionless.Tests.Log {
         [Fact]
         public override void LogResetsAfter5mb() {
             base.LogResetsAfter5mb();
+        }
+
+        [Fact]
+        public void Info_AfterAnEarlierTimerFlush_IsFlushedByTheTimerAgain() {
+            // Arrange
+            const string path = "flush-again.log";
+            DeleteLog(path);
+            using var log = new FileExceptionlessLog(path, append: false, flushDelay: TimeSpan.FromMilliseconds(20));
+            log.Info("First");
+            bool firstWasFlushed = SpinWait.SpinUntil(() => log.GetFileContents().Contains("First"), TimeSpan.FromSeconds(10));
+
+            // Act
+            log.Info("Second");
+            bool secondWasFlushed = SpinWait.SpinUntil(() => log.GetFileContents().Contains("Second"), TimeSpan.FromSeconds(10));
+
+            // Assert
+            Assert.True(firstWasFlushed);
+            Assert.True(secondWasFlushed);
         }
 
         protected override FileExceptionlessLog GetLog(string filePath) {

@@ -15,24 +15,29 @@ namespace Exceptionless.Logging {
     public class FileExceptionlessLog : IExceptionlessLog, IDisposable {
         private Mutex _flushMutex;
         private Timer _flushTimer;
+        private readonly TimeSpan _flushDelay;
         private readonly bool _append;
         private bool _firstWrite = true;
         private bool _isFlushing;
         private bool _isCheckingFileSize;
+        private int _isFlushScheduled = 1;
 
-        public FileExceptionlessLog(string filePath, bool append = false) {
+        public FileExceptionlessLog(string filePath, bool append = false) : this(filePath, append, TimeSpan.FromSeconds(3)) { }
+
+        internal FileExceptionlessLog(string filePath, bool append, TimeSpan flushDelay) {
             if (String.IsNullOrEmpty(filePath))
                 throw new ArgumentNullException(nameof(filePath));
 
             FilePath = filePath;
             MinimumLogLevel = LogLevel.Trace;
             _append = append;
+            _flushDelay = flushDelay;
 
             Initialize();
 
             _flushMutex = CreateSystemFileMutex(FilePath);
-            // flush the log every 3 seconds instead of on every write
-            _flushTimer = new Timer(OnFlushTimer, null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
+            // flush the log a few seconds after a write instead of on every write
+            _flushTimer = new Timer(OnFlushTimer, null, _flushDelay, Timeout.InfiniteTimeSpan);
         }
 
         protected virtual void Initialize() {
@@ -205,6 +210,17 @@ namespace Exceptionless.Logging {
         private readonly ConcurrentQueue<LogEntry> _buffer = new ConcurrentQueue<LogEntry>();
         private void WriteEntry(LogLevel level, string entry) {
             _buffer.Enqueue(new LogEntry(level, entry));
+            ScheduleFlush();
+        }
+
+        // The timer only runs while there are entries to write, so a log that isn't used anymore does no work.
+        private void ScheduleFlush() {
+            if (Interlocked.Exchange(ref _isFlushScheduled, 1) == 1)
+                return;
+
+            try {
+                _flushTimer?.Change(_flushDelay, Timeout.InfiniteTimeSpan);
+            } catch (ObjectDisposedException) { }
         }
 
         private DateTime _lastSizeCheck = DateTime.UtcNow;
@@ -260,7 +276,12 @@ namespace Exceptionless.Logging {
         }
 
         private void OnFlushTimer(object state) {
+            Interlocked.Exchange(ref _isFlushScheduled, 0);
             Flush();
+
+            // The flush is skipped when another one is running or the file is locked.
+            if (!_buffer.IsEmpty)
+                ScheduleFlush();
         }
 
         public virtual void Dispose() {

@@ -176,6 +176,13 @@ await ExceptionlessClient.Default.ShutdownAsync();
 
 `ShutdownAsync()` unregisters handlers, processes the queue, sends a session-end heartbeat when sessions are enabled, and flushes the client log.
 
+Disposing a client that you created sends its queued events, waiting up to 30 seconds, and then stops its timers and disposes its plugins. It does not unregister handlers or send a session end, so call `ShutdownAsync()` first if you called `Startup()`.
+
+- Events submitted after dispose are only sent by an explicit `ProcessQueueAsync()` call.
+- Disposing `ExceptionlessClient.Default` only sends its queued events. It keeps running, because the whole process shares it.
+- Clients that share a configuration or resolver also share its queue. The queue stops when the last of these clients is disposed.
+- An `IEventQueue` instance that you register is processed but not disposed. Dispose it yourself.
+
 ## Sessions And User Identity
 
 ```csharp

@@ -40,6 +40,10 @@ namespace Exceptionless.Plugins.Default {
             context.Log.FormattedTrace(_logSourceType, "Checking event: {0} with hash: {1}", context.Event.Message, hashCode);
 
             lock (_lock) {
+                // Without the timer nothing would submit a merged event later.
+                if (_timer == null)
+                    return;
+
                 // Increment the occurrence count if the event is already queued for submission.
                 var merged = _mergedEvents.FirstOrDefault(s => s.HashCode == hashCode);
                 if (merged != null) {
@@ -86,12 +90,12 @@ namespace Exceptionless.Plugins.Default {
         }
 
         public void Dispose() {
-            EnqueueMergedEvents();
-
-            if (_timer != null) {
-                _timer.Dispose();
+            lock (_lock) {
+                _timer?.Dispose();
                 _timer = null;
             }
+
+            EnqueueMergedEvents();
         }
 
         private class MergedEvent {

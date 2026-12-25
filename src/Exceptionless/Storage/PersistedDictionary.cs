@@ -10,6 +10,7 @@ namespace Exceptionless.Storage {
         private readonly string _path;
         private readonly Timer _timer;
         private readonly int _delay;
+        private int _hasPendingChanges;
 
         public PersistedDictionary(string path, IObjectStorage objectStorage, IJsonSerializer serializer, int delay = 250) {
             _objectStorage = objectStorage;
@@ -24,11 +25,20 @@ namespace Exceptionless.Storage {
             OnSaved();
         }
 
+        /// <summary>
+        /// Saves changes now that are still waiting for the save delay.
+        /// </summary>
+        internal void SavePendingChanges() {
+            if (Interlocked.Exchange(ref _hasPendingChanges, 0) == 1)
+                Save();
+        }
+
         private void OnSaveTimer(object state) {
-            Save();
+            SavePendingChanges();
         }
 
         private void OnChanged(object sender, ChangedEventArgs<KeyValuePair<string, string>> changedEventArgs) {
+            Interlocked.Exchange(ref _hasPendingChanges, 1);
             _timer.Change(_delay, -1);
         }
 
