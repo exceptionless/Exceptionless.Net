@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Security;
+using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Tasks;
@@ -19,6 +20,10 @@ using Exceptionless.Submission.Net;
 
 namespace Exceptionless.Submission {
     public class DefaultSubmissionClient : ISubmissionClient, IDisposable {
+        // PostAsync and GetAsync apply these client defaults, they are not exposed by the frameworks this assembly targets.
+        private static readonly PropertyInfo _defaultRequestVersion = typeof(HttpClient).GetProperty("DefaultRequestVersion");
+        private static readonly PropertyInfo _defaultVersionPolicy = typeof(HttpClient).GetProperty("DefaultVersionPolicy");
+        private static readonly PropertyInfo _requestVersionPolicy = typeof(HttpRequestMessage).GetProperty("VersionPolicy");
         private readonly Lazy<HttpClient> _client;
 
         public DefaultSubmissionClient(ExceptionlessConfiguration config) {
@@ -40,21 +45,23 @@ namespace Exceptionless.Submission {
                 if (data.Length > 1024 * 4)
                     content = new GzipContent(content);
 
-                _client.Value.AddAuthorizationHeader(config.ApiKey);
-                response = await _client.Value.PostAsync(url, content).ConfigureAwait(false);
+                using (var request = CreateRequest(HttpMethod.Post, url, config.ApiKey, content))
+                    response = await _client.Value.SendAsync(request).ConfigureAwait(false);
             } catch (Exception ex) {
                 return new SubmissionResponse(500, message: ex.GetMessage(), exception: ex);
             }
 
-            if (Int32.TryParse(GetSettingsVersionHeader(response.Headers), out int settingsVersion))
-                await SettingsManager.CheckVersionAsync(settingsVersion, config).ConfigureAwait(false);
+            using (response) {
+                if (Int32.TryParse(GetSettingsVersionHeader(response.Headers), out int settingsVersion))
+                    await SettingsManager.CheckVersionAsync(settingsVersion, config).ConfigureAwait(false);
 
-            string message = await GetResponseMessageAsync(response).ConfigureAwait(false);
-            if ((int)response.StatusCode == 200 && "OK".Equals(message, StringComparison.OrdinalIgnoreCase)) {
-                return SubmissionResponse.Ok200;
+                string message = await GetResponseMessageAsync(response).ConfigureAwait(false);
+                if ((int)response.StatusCode == 200 && "OK".Equals(message, StringComparison.OrdinalIgnoreCase)) {
+                    return SubmissionResponse.Ok200;
+                }
+
+                return new SubmissionResponse((int)response.StatusCode, message);
             }
-
-            return new SubmissionResponse((int)response.StatusCode, message);
         }
 
         public async Task<SubmissionResponse> PostUserDescriptionAsync(string referenceId, UserDescription description, ExceptionlessConfiguration config, IJsonSerializer serializer) {
@@ -72,21 +79,23 @@ namespace Exceptionless.Submission {
                 if (data.Length > 1024 * 4)
                     content = new GzipContent(content);
 
-                _client.Value.AddAuthorizationHeader(config.ApiKey);
-                response = await _client.Value.PostAsync(url, content).ConfigureAwait(false);
+                using (var request = CreateRequest(HttpMethod.Post, url, config.ApiKey, content))
+                    response = await _client.Value.SendAsync(request).ConfigureAwait(false);
             } catch (Exception ex) {
                 return new SubmissionResponse(500, message: ex.GetMessage(), exception: ex);
             }
 
-            if (Int32.TryParse(GetSettingsVersionHeader(response.Headers), out int settingsVersion))
-                await SettingsManager.CheckVersionAsync(settingsVersion, config).ConfigureAwait(false);
+            using (response) {
+                if (Int32.TryParse(GetSettingsVersionHeader(response.Headers), out int settingsVersion))
+                    await SettingsManager.CheckVersionAsync(settingsVersion, config).ConfigureAwait(false);
 
-            string message = await GetResponseMessageAsync(response).ConfigureAwait(false);
-            if ((int)response.StatusCode == 200 && "OK".Equals(message, StringComparison.OrdinalIgnoreCase)) {
-                return SubmissionResponse.Ok200;
+                string message = await GetResponseMessageAsync(response).ConfigureAwait(false);
+                if ((int)response.StatusCode == 200 && "OK".Equals(message, StringComparison.OrdinalIgnoreCase)) {
+                    return SubmissionResponse.Ok200;
+                }
+
+                return new SubmissionResponse((int)response.StatusCode, message);
             }
-
-            return new SubmissionResponse((int)response.StatusCode, message);
         }
 
         public async Task<SettingsResponse> GetSettingsAsync(ExceptionlessConfiguration config, int version, IJsonSerializer serializer) {
@@ -97,26 +106,28 @@ namespace Exceptionless.Submission {
 
             HttpResponseMessage response;
             try {
-                _client.Value.AddAuthorizationHeader(config.ApiKey);
-                response = await _client.Value.GetAsync(url).ConfigureAwait(false);
+                using (var request = CreateRequest(HttpMethod.Get, url, config.ApiKey))
+                    response = await _client.Value.SendAsync(request).ConfigureAwait(false);
             } catch (Exception ex) {
                 return new SettingsResponse(false, message: ex.GetMessage(), exception: ex);
             }
 
-            if (response != null && response.StatusCode == HttpStatusCode.NotModified)
-                return SettingsResponse.NotModified;
+            using (response) {
+                if (response != null && response.StatusCode == HttpStatusCode.NotModified)
+                    return SettingsResponse.NotModified;
 
-            if (response == null || response.StatusCode != HttpStatusCode.OK) {
-                string message = await GetResponseMessageAsync(response).ConfigureAwait(false);
-                return new SettingsResponse(false, message: message);
+                if (response == null || response.StatusCode != HttpStatusCode.OK) {
+                    string message = await GetResponseMessageAsync(response).ConfigureAwait(false);
+                    return new SettingsResponse(false, message: message);
+                }
+
+                string json = await GetResponseTextAsync(response).ConfigureAwait(false);
+                if (String.IsNullOrWhiteSpace(json))
+                    return SettingsResponse.InvalidConfig;
+
+                var settings = serializer.Deserialize<ClientConfiguration>(json);
+                return new SettingsResponse(true, settings.Settings, settings.Version);
             }
-
-            string json = await GetResponseTextAsync(response).ConfigureAwait(false);
-            if (String.IsNullOrWhiteSpace(json))
-                return SettingsResponse.InvalidConfig;
-
-            var settings = serializer.Deserialize<ClientConfiguration>(json);
-            return new SettingsResponse(true, settings.Settings, settings.Version);
         }
 
         public async Task SendHeartbeatAsync(string sessionIdOrUserId, bool closeSession, ExceptionlessConfiguration config) {
@@ -125,12 +136,24 @@ namespace Exceptionless.Submission {
 
             string url = $"{GetHeartbeatServiceEndPoint(config)}/events/session/heartbeat?id={sessionIdOrUserId}&close={closeSession.ToString(CultureInfo.InvariantCulture)}";
             try {
-                _client.Value.AddAuthorizationHeader(config.ApiKey);
-                await _client.Value.GetAsync(url).ConfigureAwait(false);
+                using (var request = CreateRequest(HttpMethod.Get, url, config.ApiKey))
+                using (await _client.Value.SendAsync(request).ConfigureAwait(false)) {}
             } catch (Exception ex) {
                 var log = config.Resolver.GetLog();
                 log.Error(String.Concat("Error submitting heartbeat: ", ex.GetMessage()), exception: ex);
             }
+        }
+
+        private HttpRequestMessage CreateRequest(HttpMethod method, string url, string apiKey, HttpContent content = null) {
+            var request = new HttpRequestMessage(method, url) { Content = content };
+            request.Headers.Authorization = new AuthenticationHeaderValue(ExceptionlessHeaders.Bearer, apiKey);
+
+            if (_defaultRequestVersion?.GetValue(_client.Value) is Version version)
+                request.Version = version;
+            if (_defaultVersionPolicy != null && _requestVersionPolicy != null)
+                _requestVersionPolicy.SetValue(request, _defaultVersionPolicy.GetValue(_client.Value));
+
+            return request;
         }
 
         protected virtual HttpClient CreateHttpClient(ExceptionlessConfiguration config) {
