@@ -58,7 +58,9 @@ Available overloads:
 - `AddExceptionless()` uses the DI `ExceptionlessClient` or `ExceptionlessClient.Default`.
 - `AddExceptionless(ExceptionlessClient client)` uses a supplied client.
 - `AddExceptionless(string apiKey, string serverUrl = null)` creates/configures a provider client and uses in-memory storage.
-- `AddExceptionless(Action<ExceptionlessConfiguration> configure)` configures `ExceptionlessClient.Default` for the provider.
+- `AddExceptionless(Action<ExceptionlessConfiguration> configure)` creates a new provider client and configures it. `configure` runs when logging is first resolved, not at registration.
+
+The `apiKey` and `configure` overloads do not share settings, data exclusions, plugins, default tags or default data with `ExceptionlessClient.Default`. Configure those on the provider client, or use `AddExceptionless()` to reuse the application's client. The provider sends queued events when the service provider is disposed.
 
 ## Structured Logging Behavior
 
