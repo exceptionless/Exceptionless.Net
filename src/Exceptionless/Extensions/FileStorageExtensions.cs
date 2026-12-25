@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Exceptionless.Models;
@@ -8,6 +9,11 @@ using Exceptionless.Storage;
 namespace Exceptionless.Extensions {
     public static class FileStorageExtensions {
         private static readonly object _lockObject = new object();
+
+        // A locked file ends with this and the time it was locked: "{id}.{attempts}.json.x{unix time in ms}".
+        // The time can't be the file's modified time: renaming keeps it, and updating it also changes the created time on Linux.
+        // Older clients lock with only ".x" and release any "*.x" file with an old modified time, so they must not find these locks.
+        private const string LockExtension = ".x";
 
         public static void Enqueue(this IObjectStorage storage, string queueName, Event ev) {
             storage.SaveObject(Path.Combine(queueName, "q", Guid.NewGuid().ToString("N") + ".0.json"), ev);
@@ -57,10 +63,10 @@ namespace Exceptionless.Extensions {
         }
 
         public static bool LockFile(this IObjectStorage storage, ObjectInfo info) {
-            if (info.Path.EndsWith(".x"))
+            if (IsLocked(info))
                 return false;
 
-            string lockedPath = String.Concat(info.Path, ".x");
+            string lockedPath = String.Concat(info.Path, LockExtension, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
 
             bool success = storage.RenameObject(info.Path, lockedPath);
             if (!success)
@@ -71,10 +77,10 @@ namespace Exceptionless.Extensions {
         }
 
         public static bool ReleaseFile(this IObjectStorage storage, ObjectInfo info) {
-            if (!info.Path.EndsWith(".x"))
+            if (!IsLocked(info))
                 return false;
 
-            string path = info.Path.Substring(0, info.Path.Length - 2);
+            string path = info.Path.Substring(0, info.Path.LastIndexOf('.'));
 
             bool success = storage.RenameObject(info.Path, path);
             if (!success)
@@ -85,14 +91,25 @@ namespace Exceptionless.Extensions {
         }
 
         public static void ReleaseStaleLocks(this IObjectStorage storage, string queueName, TimeSpan? maxLockAge = null) {
-            foreach (var file in storage.GetStaleLocks(queueName, maxLockAge))
+            if (!maxLockAge.HasValue)
+                maxLockAge = TimeSpan.FromHours(1);
+
+            var files = storage.GetObjectList(Path.Combine(queueName, "q", "*" + LockExtension + "*"), 500).ToList();
+            foreach (var file in files.Where(f => IsStaleLock(f, maxLockAge.Value)))
                 storage.ReleaseFile(file);
         }
 
-        // Locking renames the file, which may not update its modified time, so a lock on an old event can look stale right away.
-        internal static ICollection<ObjectInfo> GetStaleLocks(this IObjectStorage storage, string queueName, TimeSpan? maxLockAge = null) {
-            var maxModifiedDate = DateTime.Now.Subtract(maxLockAge ?? TimeSpan.FromHours(1));
-            return storage.GetObjectList(Path.Combine(queueName, "q", "*.x"), 500).Where(f => f.Modified < maxModifiedDate).ToList();
+        private static bool IsLocked(ObjectInfo info) {
+            return Path.GetExtension(info.Path).StartsWith(LockExtension, StringComparison.Ordinal);
+        }
+
+        private static bool IsStaleLock(ObjectInfo info, TimeSpan maxLockAge) {
+            string lockTime = Path.GetExtension(info.Path).Substring(LockExtension.Length);
+            if (Int64.TryParse(lockTime, NumberStyles.None, CultureInfo.InvariantCulture, out long lockedAt))
+                return lockedAt <= DateTimeOffset.UtcNow.Subtract(maxLockAge).ToUnixTimeMilliseconds();
+
+            // Locked by an older client. This is usually when the event was queued, but there is nothing better to go by.
+            return info.Modified < DateTime.Now.Subtract(maxLockAge);
         }
 
         public static IList<Tuple<ObjectInfo, Event>> GetEventBatch(this IObjectStorage storage, string queueName, int batchSize = 50, DateTime? maxCreatedDate = null) {

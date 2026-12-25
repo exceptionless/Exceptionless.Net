@@ -66,7 +66,7 @@ namespace Exceptionless.Tests.Storage {
             public Action BeforeLockLookup { set { _beforeLockLookup = value; } }
 
             IEnumerable<ObjectInfo> IObjectStorage.GetObjectList(string searchPattern, int? limit, DateTime? maxCreatedDate) {
-                if (searchPattern != null && searchPattern.EndsWith(".x"))
+                if (searchPattern != null && searchPattern.Contains(".x"))
                     Interlocked.Exchange(ref _beforeLockLookup, null)?.Invoke();
 
                 return GetObjectList(searchPattern, limit, maxCreatedDate);

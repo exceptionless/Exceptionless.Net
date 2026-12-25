@@ -10,6 +10,10 @@ namespace Exceptionless.Tests.Storage {
             return new InMemoryObjectStorage();
         }
 
+        protected override IObjectStorage OpenAgain(IObjectStorage storage) {
+            return storage;
+        }
+
         protected override void SetModified(IObjectStorage storage, string path, DateTime modified) {
             storage.GetObjectInfo(path).Modified = modified;
         }

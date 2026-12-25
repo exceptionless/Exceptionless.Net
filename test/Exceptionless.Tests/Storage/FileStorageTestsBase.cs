@@ -28,6 +28,11 @@ namespace Exceptionless.Tests.Storage {
 
         protected abstract IObjectStorage GetStorage();
 
+        /// <summary>Opens the same files the way another process would.</summary>
+        protected virtual IObjectStorage OpenAgain(IObjectStorage storage) {
+            return GetStorage();
+        }
+
         protected abstract void SetModified(IObjectStorage storage, string path, DateTime modified);
 
         [Fact]
@@ -103,7 +108,7 @@ namespace Exceptionless.Tests.Storage {
             var batch = storage.GetEventBatch(queueName);
             Assert.Single(batch);
 
-            Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.EndsWith("1.json.x")));
+            Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.Contains("1.json.x")));
             Assert.Single(storage.GetObjectList());
 
             Assert.Empty(storage.GetQueueFiles(queueName));
@@ -124,7 +129,7 @@ namespace Exceptionless.Tests.Storage {
 
             Assert.True(storage.LockFile(file));
             Assert.NotNull(file);
-            Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.EndsWith("3.json.x")));
+            Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.Contains("3.json.x")));
             Thread.Sleep(TimeSpan.FromMilliseconds(1));
             storage.ReleaseStaleLocks(queueName, TimeSpan.Zero);
             Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.EndsWith("3.json")));
@@ -133,7 +138,7 @@ namespace Exceptionless.Tests.Storage {
             var recovered = Assert.Single(batch).Item2;
             Assert.Equal(ev.ReferenceId, recovered.ReferenceId);
             Assert.Equal(ev.Message, recovered.Message);
-            Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.EndsWith("4.json.x")));
+            Assert.True(storage.GetObjectList().All(f => f.Path.StartsWith(Path.Combine(queueName, "q")) && f.Path.Contains("4.json.x")));
             storage.DeleteBatch(batch);
             Assert.Empty(storage.GetQueueFiles(queueName));
 
@@ -250,9 +255,8 @@ namespace Exceptionless.Tests.Storage {
             await slowPass;
 
             queue.Enqueue(new Event { Message = "abandoned" });
-            var file = Assert.Single(storage.GetObjectList());
-            Assert.True(storage.LockFile(file));
-            SetModified(storage, file.Path, DateTime.Now.AddHours(-2));
+            Assert.True(storage.LockFile(Assert.Single(storage.GetObjectList())));
+            SetLockTime(storage, DateTimeOffset.UtcNow.AddHours(-2));
 
             // Act
             await queue.ProcessAsync();
@@ -260,6 +264,135 @@ namespace Exceptionless.Tests.Storage {
             // Assert
             Assert.Equal(new[] { "first", "abandoned" }, client.SentMessages);
             Assert.Empty(storage.GetObjectList());
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenOverlappingPassHoldsExpiredLock_SendsEventOnce() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            var client = new SlowSubmissionClient();
+            using var queue = CreateQueue(storage, client);
+            queue.Enqueue(new Event { Message = "first" });
+            var slowPass = queue.ProcessAsync();
+            SetLockTime(storage, DateTimeOffset.UtcNow.AddHours(-2));
+
+            // Act
+            await queue.ProcessAsync();
+            client.CompleteFirstRequest();
+            await slowPass;
+
+            // Assert
+            Assert.Equal(new[] { "first" }, client.SentMessages);
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenTwoQueuesShareStorage_SendsOldEventsOnce() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            var client = new SlowSubmissionClient();
+            using var queue = CreateQueue(storage, client);
+            using var otherQueue = CreateQueue(OpenAgain(storage), client);
+            EnqueueOldEvents(storage, queue, 8);
+
+            // Act
+            var slowPass = queue.ProcessAsync();
+            await otherQueue.ProcessAsync();
+            client.CompleteFirstRequest();
+            await slowPass;
+
+            // Assert
+            Assert.Equal(Enumerable.Range(0, 8).Select(i => i.ToString()), client.SentMessages.OrderBy(m => m));
+            Assert.Empty(storage.GetObjectList());
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenOtherProcessCrashedWhileSending_RecoversEventsAfterLockExpires() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            var client = new SlowSubmissionClient();
+            client.CompleteFirstRequest();
+            using var queue = CreateQueue(storage, client);
+            EnqueueOldEvents(storage, queue, 2);
+            Assert.Equal(2, OpenAgain(storage).GetEventBatch(QueueName).Count);
+
+            // Act
+            await queue.ProcessAsync();
+            var sentBeforeExpiry = client.SentMessages.ToList();
+            SetLockTime(storage, DateTimeOffset.UtcNow.AddHours(-2));
+            await queue.ProcessAsync();
+
+            // Assert
+            Assert.Empty(sentBeforeExpiry);
+            Assert.Equal(new[] { "0", "1" }, client.SentMessages.OrderBy(m => m));
+            Assert.Empty(storage.GetObjectList());
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenOlderClientLeftLock_RecoversEvent() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            var client = new SlowSubmissionClient();
+            client.CompleteFirstRequest();
+            using var queue = CreateQueue(storage, client);
+            queue.Enqueue(new Event { Message = "abandoned" });
+            string path = Assert.Single(storage.GetObjectList()).Path;
+            Assert.True(storage.RenameObject(path, path + ".x"));
+            SetModified(storage, path + ".x", DateTime.Now.AddHours(-2));
+
+            // Act
+            await queue.ProcessAsync();
+
+            // Assert
+            Assert.Equal(new[] { "abandoned" }, client.SentMessages);
+            Assert.Empty(storage.GetObjectList());
+        }
+
+        [Fact]
+        public void GetEventBatch_WithOldEvents_HidesLocksFromOlderClients() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            using var queue = CreateQueue(storage, new SlowSubmissionClient());
+            EnqueueOldEvents(storage, queue, 1);
+
+            // Act
+            var batch = storage.GetEventBatch(QueueName);
+
+            // Assert
+            Assert.Single(batch);
+            Assert.Single(storage.GetObjectList());
+            Assert.Empty(storage.GetObjectList(Path.Combine(QueueName, "q", "*.x")));
+            Assert.Empty(storage.GetObjectList(Path.Combine(QueueName, "q", "*.json")));
+        }
+
+        [Fact]
+        public void ReleaseBatch_WithOldEvent_KeepsCreatedDateAndAttempts() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            using var queue = CreateQueue(storage, new SlowSubmissionClient());
+            EnqueueOldEvents(storage, queue, 1);
+            var created = Assert.Single(storage.GetObjectList()).Created;
+
+            // Act
+            storage.ReleaseBatch(storage.GetEventBatch(QueueName));
+
+            // Assert
+            var file = Assert.Single(storage.GetQueueFiles(QueueName));
+            Assert.Equal(created, file.Created);
+            Assert.Equal(1, file.GetAttempts());
+        }
+
+        private const string QueueName = "test-api";
+
+        /// <summary>Changes when the locked events were locked, which is stored in the lock's extension.</summary>
+        private static void SetLockTime(IObjectStorage storage, DateTimeOffset lockTime) {
+            foreach (string path in storage.GetObjectList().Select(f => f.Path).ToList())
+                Assert.True(storage.RenameObject(path, path.Substring(0, path.LastIndexOf(".x")) + ".x" + lockTime.ToUnixTimeMilliseconds()));
         }
 
         protected static DefaultEventQueue CreateQueue(IObjectStorage storage, ISubmissionClient client) {
