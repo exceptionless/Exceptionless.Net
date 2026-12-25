@@ -27,7 +27,8 @@ namespace Exceptionless.Tests.Platforms {
 #if NET45
         [Theory]
         [MemberData(nameof(HeaderNames))]
-        public void Web_IgnoresSensitiveHeadersRegardlessOfCase(string authorization, string cookie, string proxyAuthorization) {
+        public void WebGetRequestInfo_WithAnyHeaderCasing_OmitsSensitiveHeaders(string authorization, string cookie, string proxyAuthorization) {
+            // Arrange
             var headers = new NameValueCollection {
                 { authorization, "Bearer secret" },
                 { cookie, "session=secret" },
@@ -37,12 +38,17 @@ namespace Exceptionless.Tests.Platforms {
             var context = new Mock<HttpContextBase>();
             context.SetupGet(c => c.Request.Headers).Returns(headers);
 
-            AssertOnlyTraceHeader(context.Object.GetRequestInfo(_config));
+            // Act
+            var info = context.Object.GetRequestInfo(_config);
+
+            // Assert
+            AssertOnlyTraceHeader(info);
         }
 
         [Theory]
         [MemberData(nameof(HeaderNames))]
-        public void WebApi_IgnoresSensitiveHeadersRegardlessOfCase(string authorization, string cookie, string proxyAuthorization) {
+        public void WebApiGetRequestInfo_WithAnyHeaderCasing_OmitsSensitiveHeaders(string authorization, string cookie, string proxyAuthorization) {
+            // Arrange
             using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.test/");
             request.Headers.Add(authorization, "Bearer secret");
             request.Headers.Add(cookie, "session=secret");
@@ -52,19 +58,28 @@ namespace Exceptionless.Tests.Platforms {
                 ControllerContext = new HttpControllerContext { Request = request }
             };
 
-            AssertOnlyTraceHeader(context.GetRequestInfo(_config));
+            // Act
+            var info = context.GetRequestInfo(_config);
+
+            // Assert
+            AssertOnlyTraceHeader(info);
         }
 #else
         [Theory]
         [MemberData(nameof(HeaderNames))]
-        public void AspNetCore_IgnoresSensitiveHeadersRegardlessOfCase(string authorization, string cookie, string proxyAuthorization) {
+        public void AspNetCoreGetRequestInfo_WithAnyHeaderCasing_OmitsSensitiveHeaders(string authorization, string cookie, string proxyAuthorization) {
+            // Arrange
             var context = new DefaultHttpContext();
             context.Request.Headers[authorization] = "Bearer secret";
             context.Request.Headers[cookie] = "session=secret";
             context.Request.Headers[proxyAuthorization] = "Basic c2VjcmV0";
             context.Request.Headers["X-Trace-Id"] = "trace-id";
 
-            AssertOnlyTraceHeader(context.GetRequestInfo(_config));
+            // Act
+            var info = context.GetRequestInfo(_config);
+
+            // Assert
+            AssertOnlyTraceHeader(info);
         }
 #endif
 
