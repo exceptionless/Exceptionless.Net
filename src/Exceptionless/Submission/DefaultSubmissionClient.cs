@@ -62,10 +62,11 @@ namespace Exceptionless.Submission {
                 return SubmissionResponse.InvalidClientConfig500;
 
             string data = serializer.Serialize(description);
-            string url = $"{GetServiceEndPoint(config)}/events/by-ref/{referenceId}/user-description";
 
             HttpResponseMessage response;
             try {
+                string encodedId = Uri.EscapeDataString(referenceId ?? String.Empty);
+                string url = $"{GetServiceEndPoint(config)}/events/by-ref/{encodedId}/user-description";
                 HttpContent content = new StringContent(data, Encoding.UTF8, "application/json");
 
                 // don't compress data smaller than 4kb
