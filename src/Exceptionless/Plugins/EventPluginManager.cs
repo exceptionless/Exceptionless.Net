@@ -10,15 +10,15 @@ namespace Exceptionless.Plugins {
         /// <param name="context">Context information.</param>
         public static void Run(EventPluginContext context) {
             foreach (var registration in context.Client.Configuration.OrderedPlugins) {
-                var plugin = registration.Plugin;
                 try {
+                    var plugin = registration.Plugin;
                     plugin.Run(context);
                     if (context.Cancel) {
                         context.Log.FormattedInfo(plugin.GetType(), "Event submission cancelled by plugin: refid={0} type={1} message={2}", context.Event.ReferenceId, context.Event.Type, context.Event.Message);
                         return;
                     }
                 } catch (Exception ex) {
-                    context.Log.FormattedError(typeof(EventPluginManager), ex, "An error occurred while running {0}.Run(): {1}", plugin.GetType().FullName, ex.Message);
+                    context.Log.FormattedError(typeof(EventPluginManager), ex, "An error occurred while running {0}.Run(): {1}", registration.Key, ex.Message);
                 }
             }
         }
