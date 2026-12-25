@@ -30,3 +30,7 @@ jobs:
       run: dotnet build --configuration Release Exceptionless.Net.NonWindows.slnx
     - name: Run Tests
       run: dotnet test --configuration Release --no-build Exceptionless.Net.NonWindows.slnx
+    - name: Test Native AOT
+      run: |
+        dotnet publish --configuration Release --output "$RUNNER_TEMP/native-aot" test/Exceptionless.NativeAotTest
+        "$RUNNER_TEMP/native-aot/Exceptionless.NativeAotTest"

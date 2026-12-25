@@ -7,6 +7,7 @@ using Exceptionless.Logging;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Plugins;
+using Exceptionless.Queue;
 using Exceptionless.Storage;
 using Exceptionless.Submission;
 using Exceptionless.Tests.Log;
@@ -137,6 +138,41 @@ namespace Exceptionless.Tests {
             Assert.Equal(iterations, submissionClient.SubmittedEvents);
 
             await client.ShutdownAsync();
+        }
+
+        [Fact]
+        public async Task Submit_WhenServicesCannotBeCreated_LogsInsteadOfThrowing() {
+            // Arrange
+            var log = new InMemoryExceptionlessLog { MinimumLogLevel = LogLevel.Error };
+            using var client = CreateClient();
+            client.Configuration.UseLogger(log);
+            client.Configuration.Resolver.Register(typeof(IEventQueue), () => throw new InvalidOperationException("queue"));
+            client.Configuration.Resolver.Register(typeof(ISubmissionClient), () => throw new InvalidOperationException("submission client"));
+            client.Configuration.Resolver.Register(typeof(ILastReferenceIdManager), () => throw new InvalidOperationException("last reference id"));
+
+            // Act
+            client.SubmitEvent(new Event { Message = "Test" });
+            await client.ProcessQueueAsync();
+            await client.SubmitSessionHeartbeatAsync("id");
+            await client.SubmitSessionEndAsync("id");
+            string referenceId = client.GetLastReferenceId();
+
+            // Assert
+            Assert.Null(referenceId);
+            Assert.Equal(5, log.GetLogEntries().Count);
+        }
+
+        [Fact]
+        public void Submit_WhenLogCannotBeCreated_DoesNotThrow() {
+            // Arrange
+            using var client = CreateClient();
+            client.Configuration.Resolver.Register(typeof(IExceptionlessLog), () => throw new InvalidOperationException());
+
+            // Act
+            client.SubmitEvent(new Event { Message = "Test", ReferenceId = "reference" });
+
+            // Assert
+            Assert.Equal("reference", client.GetLastReferenceId());
         }
 
         private class Person {

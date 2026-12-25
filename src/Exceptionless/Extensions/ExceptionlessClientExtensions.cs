@@ -326,8 +326,7 @@ namespace Exceptionless {
             if (String.IsNullOrWhiteSpace(sessionIdOrUserId))
                 return Task.CompletedTask;
 
-            var submissionClient = client.Configuration.Resolver.GetSubmissionClient();
-            return submissionClient.SendHeartbeatAsync(sessionIdOrUserId, true, client.Configuration);
+            return SendHeartbeatAsync(client, sessionIdOrUserId, true);
         }
 
         /// <summary>
@@ -343,8 +342,16 @@ namespace Exceptionless {
             if (String.IsNullOrWhiteSpace(sessionIdOrUserId))
                 return Task.CompletedTask;
 
-            var submissionClient = client.Configuration.Resolver.GetSubmissionClient();
-            return submissionClient.SendHeartbeatAsync(sessionIdOrUserId, false, client.Configuration);
+            return SendHeartbeatAsync(client, sessionIdOrUserId, false);
+        }
+
+        private static async Task SendHeartbeatAsync(ExceptionlessClient client, string sessionIdOrUserId, bool closeSession) {
+            try {
+                var submissionClient = client.Configuration.Resolver.GetSubmissionClient();
+                await submissionClient.SendHeartbeatAsync(sessionIdOrUserId, closeSession, client.Configuration).ConfigureAwait(false);
+            } catch (Exception ex) {
+                client.Configuration.Resolver.GetLog().Error(typeof(ExceptionlessClient), ex, String.Concat("An error occurred sending session heartbeat: ", ex.Message));
+            }
         }
 
 #endregion
