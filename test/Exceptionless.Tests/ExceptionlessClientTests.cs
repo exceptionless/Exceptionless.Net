@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Dependency;
 using Exceptionless.Logging;
@@ -11,6 +12,7 @@ using Exceptionless.Storage;
 using Exceptionless.Submission;
 using Exceptionless.Tests.Log;
 using Exceptionless.Tests.Utility;
+using Moq;
 using Xunit;
 
 namespace Exceptionless.Tests {
@@ -137,6 +139,45 @@ namespace Exceptionless.Tests {
             Assert.Equal(iterations, submissionClient.SubmittedEvents);
 
             await client.ShutdownAsync();
+        }
+
+        [Fact]
+        public void UpdateUserEmailAndDescriptionAsync_WhenCallerBlocksItsSynchronizationContext_DoesNotDeadlock() {
+            // Arrange
+            var response = new TaskCompletionSource<SubmissionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var submissionClient = new Mock<ISubmissionClient>();
+            submissionClient
+                .Setup(c => c.PostUserDescriptionAsync(It.IsAny<string>(), It.IsAny<UserDescription>(), It.IsAny<ExceptionlessConfiguration>(), It.IsAny<IJsonSerializer>()))
+                .Returns(response.Task);
+
+            using var client = new ExceptionlessClient(c => {
+                c.ApiKey = "test-api-key";
+                c.UpdateSettingsWhenIdleInterval = TimeSpan.Zero;
+                c.Resolver.Register<ISubmissionClient>(submissionClient.Object);
+            });
+
+            bool completed = false;
+            var uiThread = new Thread(() => {
+                SynchronizationContext.SetSynchronizationContext(new BlockedSynchronizationContext());
+                var task = client.UpdateUserEmailAndDescriptionAsync("reference-id", "test@example.com", "description");
+                response.SetResult(new SubmissionResponse(200));
+                completed = task.Wait(TimeSpan.FromSeconds(5));
+            });
+            uiThread.IsBackground = true;
+
+            // Act
+            uiThread.Start();
+            uiThread.Join();
+
+            // Assert
+            Assert.True(completed);
+        }
+
+        /// <summary>
+        /// Never runs posted work, like a UI thread that is blocked waiting for a task.
+        /// </summary>
+        private class BlockedSynchronizationContext : SynchronizationContext {
+            public override void Post(SendOrPostCallback d, object state) { }
         }
 
         private class Person {

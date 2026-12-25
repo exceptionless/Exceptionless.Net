@@ -10,6 +10,10 @@ using Exceptionless.Tests.Utility;
 using Xunit;
 using Exceptionless.Json;
 using Exceptionless.Extensions;
+using Exceptionless.Logging;
+using Exceptionless.Dependency;
+using Exceptionless.Queue;
+using Moq;
 
 namespace Exceptionless.Tests.Plugins {
     public class DuplicateCheckerPluginTests : PluginTestBase {
@@ -107,6 +111,40 @@ namespace Exceptionless.Tests.Plugins {
             Assert.Equal(9, contexts.Sum(c => c.Event.Count.GetValueOrDefault()));
         }
 
+        [Theory]
+        [InlineData("Enqueueing event")]
+        [InlineData("Adding duplicate event")]
+        [InlineData("Ignoring duplicate event")]
+        public void Run_WhenLoggerWaitsForAnotherEvent_DoesNotDeadlock(string logMessage) {
+            // Arrange
+            using var duplicateCheckerPlugin = new DuplicateCheckerPlugin(TimeSpan.FromSeconds(60));
+            var log = new CallbackExceptionlessLog();
+            using var client = new ExceptionlessClient(c => {
+                c.UseLogger(log);
+                c.Resolver.Register<IEventQueue>(new Mock<IEventQueue>().Object);
+            });
+
+            bool? otherEventCompleted = null;
+            log.OnWrite = message => {
+                if (otherEventCompleted.HasValue || !message.StartsWith(logMessage))
+                    return;
+
+                // Like an appender that holds its own lock until another thread has submitted its event.
+                otherEventCompleted = false;
+                var thread = new Thread(() => duplicateCheckerPlugin.Run(new EventPluginContext(client, new Event { Message = "other" })));
+                thread.IsBackground = true;
+                thread.Start();
+                otherEventCompleted = thread.Join(TimeSpan.FromSeconds(5));
+            };
+
+            // Act
+            for (int index = 0; index < 3; index++)
+                duplicateCheckerPlugin.Run(new EventPluginContext(client, new Event { Message = "same" }));
+
+            // Assert
+            Assert.True(otherEventCompleted);
+        }
+
         [Fact]
         public void VerifyDeduplicationFromFiles() {
             var client = CreateClient();
@@ -134,6 +172,24 @@ namespace Exceptionless.Tests.Plugins {
                     }
                 }
             }
+        }
+
+        private class CallbackExceptionlessLog : IExceptionlessLog {
+            public Action<string> OnWrite { get; set; }
+
+            public LogLevel MinimumLogLevel { get; set; } = LogLevel.Trace;
+
+            public void Error(string message, string source = null, Exception exception = null) => OnWrite?.Invoke(message);
+
+            public void Info(string message, string source = null) => OnWrite?.Invoke(message);
+
+            public void Debug(string message, string source = null) => OnWrite?.Invoke(message);
+
+            public void Warn(string message, string source = null) => OnWrite?.Invoke(message);
+
+            public void Trace(string message, string source = null) => OnWrite?.Invoke(message);
+
+            public void Flush() { }
         }
     }
 }
