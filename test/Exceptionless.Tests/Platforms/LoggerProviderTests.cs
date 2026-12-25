@@ -1,4 +1,5 @@
 #if NET10_0_OR_GREATER
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -118,6 +119,15 @@ namespace Exceptionless.Tests.Platforms {
 
             // Assert
             Assert.Equal(1, configured);
+        }
+
+        [Fact]
+        public void AddExceptionless_WithNullConfigureAction_Throws() {
+            // Arrange
+            var services = new ServiceCollection();
+
+            // Act, Assert
+            Assert.Throws<ArgumentNullException>(() => services.AddLogging(b => b.AddExceptionless((Action<ExceptionlessConfiguration>)null)));
         }
 
         [Fact]

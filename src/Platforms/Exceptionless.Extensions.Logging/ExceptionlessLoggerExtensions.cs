@@ -79,6 +79,9 @@ namespace Exceptionless {
         /// <param name="configure">An <see cref="Action{ExceptionlessConfiguration}"/> that applies additional settings and plugins. The project api key must be specified. Runs when logging is first resolved, not at registration.</param>
         /// <returns>The <see cref="ILoggerFactory"/>.</returns>
         public static ILoggingBuilder AddExceptionless(this ILoggingBuilder builder, Action<ExceptionlessConfiguration> configure) {
+            if (configure == null)
+                throw new ArgumentNullException(nameof(configure));
+
             builder.Services.AddSingleton<ILoggerProvider>(_ => new ExceptionlessLoggerProvider(configure));
             return builder;
         }
