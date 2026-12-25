@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -9,9 +10,11 @@ using Exceptionless.Dependency;
 using Exceptionless.Extensions;
 using Exceptionless.Logging;
 using Exceptionless.Models;
+using Exceptionless.Models.Data;
 using Exceptionless.Queue;
 using Exceptionless.Serializer;
 using Exceptionless.Storage;
+using Exceptionless.Submission;
 using Exceptionless.Tests.Log;
 using Exceptionless.Tests.Utility;
 using Xunit;
@@ -24,6 +27,8 @@ namespace Exceptionless.Tests.Storage {
         }
 
         protected abstract IObjectStorage GetStorage();
+
+        protected abstract void SetModified(IObjectStorage storage, string path, DateTime modified);
 
         [Fact]
         public async Task CanProcessQueueWithUninitializedStorage() {
@@ -187,6 +192,118 @@ namespace Exceptionless.Tests.Storage {
                 }
             });
             Assert.Equal(25, working.Count + storage.GetQueueFiles(queueName).Count);
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenPassesOverlap_SendsOldEventsOnce() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            var client = new SlowSubmissionClient();
+            using var queue = CreateQueue(storage, client);
+            EnqueueOldEvents(storage, queue, 8);
+
+            // Act
+            var slowPass = queue.ProcessAsync();
+            await queue.ProcessAsync();
+            client.CompleteFirstRequest();
+            await slowPass;
+
+            // Assert
+            Assert.Equal(Enumerable.Range(0, 8).Select(i => i.ToString()), client.SentMessages.OrderBy(m => m));
+            Assert.Empty(storage.GetObjectList());
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenAnotherPassIsRunning_SendsNewEvents() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            var client = new SlowSubmissionClient();
+            using var queue = CreateQueue(storage, client);
+            queue.Enqueue(new Event { Message = "first" });
+            var slowPass = queue.ProcessAsync();
+            queue.Enqueue(new Event { Message = "second" });
+
+            // Act
+            await queue.ProcessAsync();
+
+            // Assert
+            Assert.False(slowPass.IsCompleted);
+            Assert.Equal(new[] { "first", "second" }, client.SentMessages);
+
+            client.CompleteFirstRequest();
+            await slowPass;
+        }
+
+        [Fact]
+        public async Task ProcessAsync_AfterOverlappingPassesFinish_RecoversStaleLocks() {
+            // Arrange
+            Reset();
+            var storage = GetStorage();
+            var client = new SlowSubmissionClient();
+            using var queue = CreateQueue(storage, client);
+            queue.Enqueue(new Event { Message = "first" });
+            var slowPass = queue.ProcessAsync();
+            await queue.ProcessAsync();
+            client.CompleteFirstRequest();
+            await slowPass;
+
+            queue.Enqueue(new Event { Message = "abandoned" });
+            var file = Assert.Single(storage.GetObjectList());
+            Assert.True(storage.LockFile(file));
+            SetModified(storage, file.Path, DateTime.Now.AddHours(-2));
+
+            // Act
+            await queue.ProcessAsync();
+
+            // Assert
+            Assert.Equal(new[] { "first", "abandoned" }, client.SentMessages);
+            Assert.Empty(storage.GetObjectList());
+        }
+
+        protected static DefaultEventQueue CreateQueue(IObjectStorage storage, ISubmissionClient client) {
+            var config = new ExceptionlessConfiguration(new DefaultDependencyResolver()) { ApiKey = "test-api-key" };
+            return new DefaultEventQueue(config, new NullExceptionlessLog(), client, storage, new DefaultJsonSerializer(), Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        protected void EnqueueOldEvents(IObjectStorage storage, DefaultEventQueue queue, int count) {
+            for (int i = 0; i < count; i++)
+                queue.Enqueue(new Event { Message = i.ToString() });
+
+            foreach (var file in storage.GetObjectList().ToList())
+                SetModified(storage, file.Path, DateTime.Now.AddHours(-2));
+        }
+
+        /// <summary>Records every event it receives and holds the first request open until told to complete it.</summary>
+        protected class SlowSubmissionClient : ISubmissionClient {
+            private readonly TaskCompletionSource<SubmissionResponse> _firstResponse = new TaskCompletionSource<SubmissionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private int _requests;
+
+            public ConcurrentQueue<string> SentMessages { get; } = new ConcurrentQueue<string>();
+
+            public void CompleteFirstRequest() {
+                _firstResponse.SetResult(new SubmissionResponse(200));
+            }
+
+            public Task<SubmissionResponse> PostEventsAsync(IEnumerable<Event> events, ExceptionlessConfiguration config, IJsonSerializer serializer) {
+                foreach (var ev in events)
+                    SentMessages.Enqueue(ev.Message);
+
+                return Interlocked.Increment(ref _requests) == 1 ? _firstResponse.Task : Task.FromResult(new SubmissionResponse(200));
+            }
+
+            public Task<SubmissionResponse> PostUserDescriptionAsync(string referenceId, UserDescription description, ExceptionlessConfiguration config, IJsonSerializer serializer) {
+                throw new NotSupportedException();
+            }
+
+            public Task<SettingsResponse> GetSettingsAsync(ExceptionlessConfiguration config, int version, IJsonSerializer serializer) {
+                throw new NotSupportedException();
+            }
+
+            public Task SendHeartbeatAsync(string sessionIdOrUserId, bool closeSession, ExceptionlessConfiguration config) {
+                throw new NotSupportedException();
+            }
         }
 
         [Fact]
