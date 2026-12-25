@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Xunit;
 using Exceptionless.Extensions;
 using Exceptionless.Models;
@@ -590,6 +591,96 @@ namespace Exceptionless.Tests.Serializer {
             Assert.Equal("123", ev.ReferenceId);
         }
 
+        [Fact]
+        public void Serialize_SameTypeWithDifferentOptions_AppliesOptionsPerCall() {
+            // Arrange
+            var data = CreateNestedModel();
+            var serializer = GetSerializer();
+
+            // Act
+            string withoutNumber = serializer.Serialize(data, new[] { nameof(NestedModel.Number) }, maxDepth: 2);
+            string withoutMessage = serializer.Serialize(data, new[] { nameof(NestedModel.Message) }, maxDepth: 1);
+            string everything = serializer.Serialize(data);
+
+            // Assert
+            Assert.Equal(NestedModelWithoutNumberAtDepthTwo, withoutNumber);
+            Assert.Equal(NestedModelWithoutMessageAtDepthOne, withoutMessage);
+            Assert.Equal(NestedModelWithEverything, everything);
+        }
+
+        [Fact]
+        public void Serialize_ConcurrentCallsWithDifferentOptions_IsolatesOptionsPerCall() {
+            // Arrange
+            var data = CreateNestedModel();
+            var serializer = GetSerializer();
+            string[] results = new string[300];
+
+            // Act
+            Parallel.For(0, results.Length, i => {
+                if (i % 3 == 0)
+                    results[i] = serializer.Serialize(data, new[] { nameof(NestedModel.Number) }, maxDepth: 2);
+                else if (i % 3 == 1)
+                    results[i] = serializer.Serialize(data, new[] { nameof(NestedModel.Message) }, maxDepth: 1);
+                else
+                    results[i] = serializer.Serialize(data);
+            });
+
+            // Assert
+            for (int i = 0; i < results.Length; i++) {
+                if (i % 3 == 0)
+                    Assert.Equal(NestedModelWithoutNumberAtDepthTwo, results[i]);
+                else if (i % 3 == 1)
+                    Assert.Equal(NestedModelWithoutMessageAtDepthOne, results[i]);
+                else
+                    Assert.Equal(NestedModelWithEverything, results[i]);
+            }
+        }
+
+        [Fact]
+        public void Serialize_ThrowingPropertyWithContinueOnSerializationError_SkipsProperty() {
+            // Arrange
+            var data = new ThrowingModel { Message = "Testing" };
+            var serializer = GetSerializer();
+
+            // Act
+            string json = serializer.Serialize(data, continueOnSerializationError: true);
+
+            // Assert
+            Assert.Equal("{\"Message\":\"Testing\"}", json);
+        }
+
+        [Fact]
+        public void Serialize_ThrowingPropertyWithoutContinueOnSerializationError_Throws() {
+            // Arrange
+            var data = new ThrowingModel { Message = "Testing" };
+            var serializer = GetSerializer();
+
+            // Act
+            var ex = Record.Exception(() => serializer.Serialize(data, continueOnSerializationError: false));
+
+            // Assert
+            Assert.NotNull(ex);
+        }
+
+        private const string NestedModelWithoutNumberAtDepthTwo = "{\"Message\":\"Level 1\",\"Nested\":{\"Message\":\"Level 2\"}}";
+        private const string NestedModelWithoutMessageAtDepthOne = "{\"Number\":1}";
+        private const string NestedModelWithEverything = "{\"Number\":1,\"Message\":\"Level 1\",\"Nested\":{\"Number\":2,\"Message\":\"Level 2\",\"Nested\":{\"Number\":3,\"Message\":\"Level 3\",\"Nested\":null}}}";
+
+        private static NestedModel CreateNestedModel() {
+            return new NestedModel {
+                Number = 1,
+                Message = "Level 1",
+                Nested = new NestedModel {
+                    Number = 2,
+                    Message = "Level 2",
+                    Nested = new NestedModel {
+                        Number = 3,
+                        Message = "Level 3"
+                    }
+                }
+            };
+        }
+
         private ExceptionlessClient CreateClient() {
             return new ExceptionlessClient(c => {
                 c.UseLogger(new XunitExceptionlessLog(_writer) { MinimumLogLevel = LogLevel.Trace });
@@ -606,6 +697,11 @@ namespace Exceptionless.Tests.Serializer {
         public int Number { get; set; }
         public string Message { get; set; }
         public NestedModel Nested { get; set; }
+    }
+
+    public class ThrowingModel {
+        public string Message { get; set; }
+        public string Broken => throw new InvalidOperationException("Property failed");
     }
 
     public class SampleModel {
