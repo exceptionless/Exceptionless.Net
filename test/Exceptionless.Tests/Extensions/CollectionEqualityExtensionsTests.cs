@@ -1,0 +1,150 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using Exceptionless.Json.Linq;
+using Exceptionless.Models.Data;
+using Xunit;
+
+namespace Exceptionless.Tests.Extensions {
+    public class CollectionEqualityExtensionsTests {
+        [Fact]
+        public void GetHashCode_EqualHeaders_ReturnsSameHash() {
+            // Arrange
+            var first = CreateRequestInfo("text/html", "application/json");
+            var second = CreateRequestInfo("text/html", "application/json");
+
+            // Act
+            int firstHash = first.GetHashCode();
+            int secondHash = second.GetHashCode();
+
+            // Assert
+            Assert.Equal(firstHash, secondHash);
+        }
+
+        [Fact]
+        public void Equals_EqualHeaders_ReturnsTrue() {
+            // Arrange
+            var first = CreateRequestInfo("text/html", "application/json");
+            var second = CreateRequestInfo("text/html", "application/json");
+
+            // Act
+            bool areEqual = first.Equals(second);
+
+            // Assert
+            Assert.True(areEqual);
+        }
+
+        // Each case pairs two equal requests with one that differs, so it fails when nothing is grouped and when everything is.
+        [Theory]
+        [InlineData(new[] { "text/html" }, new[] { "application/json" })]
+        [InlineData(new[] { "text/html", "application/json" }, new[] { "application/json", "text/html" })]
+        [InlineData(new[] { "text/html" }, new[] { "text/html", "application/json" })]
+        [InlineData(new[] { "text/html" }, new[] { "text/html", null })]
+        [InlineData(new[] { "text/html" }, new string[0])]
+        [InlineData(new[] { "text/html" }, null)]
+        public void GetHashCode_DifferentHeaderValues_OnlyGroupsEqualValues(string[] values, string[]? otherValues) {
+            // Arrange
+            var requests = new[] { CreateRequestInfo(values), CreateRequestInfo(values.ToArray()), CreateRequestInfo(otherValues) };
+
+            // Act
+            int distinctHashes = requests.Select(r => r.GetHashCode()).Distinct().Count();
+            int distinctRequests = requests.Distinct().Count();
+
+            // Assert
+            Assert.Equal(2, distinctHashes);
+            Assert.Equal(2, distinctRequests);
+        }
+
+        [Theory]
+        [InlineData("array")]
+        [InlineData("nested array")]
+        [InlineData("list")]
+        [InlineData("dictionary")]
+        [InlineData("hashtable")]
+        public void GetHashCode_DataWithCollection_OnlyGroupsEqualValues(string kind) {
+            // Arrange
+            var requests = new[] { "x", "x", "y" }.Select(v => CreateRequestInfoWithData(CreateCollection(kind, v))).ToArray();
+
+            // Act
+            int distinctHashes = requests.Select(r => r.GetHashCode()).Distinct().Count();
+            int distinctRequests = requests.Distinct().Count();
+
+            // Assert
+            Assert.Equal(2, distinctHashes);
+            Assert.Equal(2, distinctRequests);
+        }
+
+        [Fact]
+        public void GetHashCode_DictionaryDataInDifferentOrder_ReturnsSameHash() {
+            // Arrange
+            var first = CreateRequestInfoWithData(new Dictionary<string, int> { { "a", 1 }, { "b", 2 } });
+            var second = CreateRequestInfoWithData(new Dictionary<string, int> { { "b", 2 }, { "a", 1 } });
+
+            // Act
+            int firstHash = first.GetHashCode();
+            int secondHash = second.GetHashCode();
+
+            // Assert
+            Assert.Equal(firstHash, secondHash);
+            Assert.True(first.Equals(second));
+        }
+
+        [Fact]
+        public void GetHashCode_JsonObjectsWithDifferentPropertyNames_OnlyGroupsEqualValues() {
+            // Arrange
+            var a = JObject.Parse("{ \"a\": 1 }");
+            var b = JObject.Parse("{ \"b\": 1 }");
+            var requests = new[] { a, a, b }.Select(o => CreateRequestInfoWithData(new object[] { o })).ToArray();
+
+            // Act
+            int distinctHashes = requests.Select(r => r.GetHashCode()).Distinct().Count();
+            int distinctRequests = requests.Distinct().Count();
+
+            // Assert
+            Assert.Equal(2, distinctHashes);
+            Assert.Equal(2, distinctRequests);
+        }
+
+        [Fact]
+        public void GetHashCode_SelfReferencingList_DoesNotOverflow() {
+            // Arrange
+            var list = new List<object>();
+            list.Add(list);
+            var first = CreateRequestInfoWithData(new object[] { list });
+            var second = CreateRequestInfoWithData(new object[] { list });
+
+            // Act
+            int firstHash = first.GetHashCode();
+            int secondHash = second.GetHashCode();
+
+            // Assert
+            Assert.Equal(firstHash, secondHash);
+        }
+
+        private static object CreateCollection(string kind, string value) {
+            return kind switch {
+                "array" => new object[] { 1, value },
+                "nested array" => new[] { new[] { "a" }, new[] { value } },
+                "list" => new List<string> { "a", value },
+                "dictionary" => new Dictionary<string, object> { { "a", 1 }, { "b", new[] { value } } },
+                "hashtable" => new Hashtable { { value, 1 } },
+                _ => throw new ArgumentOutOfRangeException(nameof(kind))
+            };
+        }
+
+        private static RequestInfo CreateRequestInfo(params string[]? acceptValues) {
+            return new RequestInfo {
+                HttpMethod = "GET",
+                Path = "/test",
+                Headers = new Dictionary<string, string[]> { { "Accept", acceptValues } }
+            };
+        }
+
+        private static RequestInfo CreateRequestInfoWithData(object value) {
+            var request = new RequestInfo { HttpMethod = "GET", Path = "/test" };
+            request.Data["value"] = value;
+            return request;
+        }
+    }
+}
