@@ -6,7 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace Exceptionless.Storage {
     public class InMemoryObjectStorage : IObjectStorage {
-        private readonly Dictionary<string, Tuple<ObjectInfo, object>> _storage = new Dictionary<string, Tuple<ObjectInfo, object>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Tuple<ObjectInfo, object, LinkedListNode<string>>> _storage = new Dictionary<string, Tuple<ObjectInfo, object, LinkedListNode<string>>>(StringComparer.OrdinalIgnoreCase);
+        private readonly LinkedList<string> _evictionOrder = new LinkedList<string>();
         private readonly object _lock = new object();
 
         public InMemoryObjectStorage() : this(1000) {}
@@ -18,7 +19,10 @@ namespace Exceptionless.Storage {
         public long MaxObjects { get; set; }
 
         public int Count {
-            get { return _storage.Count; }
+            get {
+                lock (_lock)
+                    return _storage.Count;
+            }
         }
 
         public T GetObject<T>(string path) where T : class {
@@ -34,11 +38,13 @@ namespace Exceptionless.Storage {
         }
 
         public ObjectInfo GetObjectInfo(string path) {
-            return _storage.TryGetValue(path, out var value) ? value.Item1 : null;
+            lock (_lock)
+                return _storage.TryGetValue(path, out var value) ? value.Item1 : null;
         }
 
         public bool Exists(string path) {
-            return _storage.ContainsKey(path);
+            lock (_lock)
+                return _storage.ContainsKey(path);
         }
 
         public bool SaveObject<T>(string path, T value) where T : class {
@@ -46,14 +52,19 @@ namespace Exceptionless.Storage {
                 throw new ArgumentNullException(nameof(path));
 
             lock (_lock) {
+                if (_storage.TryGetValue(path, out var existing))
+                    _evictionOrder.Remove(existing.Item3);
+
                 _storage[path] = Tuple.Create(new ObjectInfo {
                     Created = DateTime.Now,
                     Modified = DateTime.Now,
                     Path = path
-                }, (object)value);
+                }, (object)value, _evictionOrder.AddLast(path));
 
-                if (_storage.Count > MaxObjects)
-                    _storage.Remove(_storage.OrderBy(kvp => kvp.Value.Item1.Created).First().Key);
+                if (_storage.Count > MaxObjects) {
+                    _storage.Remove(_evictionOrder.First.Value);
+                    _evictionOrder.RemoveFirst();
+                }
             }
 
             return true;
@@ -66,13 +77,24 @@ namespace Exceptionless.Storage {
                 throw new ArgumentNullException(nameof(newpath));
 
             lock (_lock) {
-                if (!_storage.ContainsKey(oldpath))
+                if (!_storage.TryGetValue(oldpath, out var value))
                     return false;
 
-                _storage[newpath] = _storage[oldpath];
-                _storage[newpath].Item1.Path = newpath;
-                _storage[newpath].Item1.Modified = DateTime.Now;
-                _storage.Remove(oldpath);
+                _storage.TryGetValue(newpath, out var replaced);
+                if (replaced == value) {
+                    _storage.Remove(oldpath);
+                    _storage[newpath] = value;
+                } else {
+                    if (replaced != null)
+                        _evictionOrder.Remove(replaced.Item3);
+
+                    _storage[newpath] = value;
+                    _storage.Remove(oldpath);
+                }
+
+                value.Item1.Path = newpath;
+                value.Item1.Modified = DateTime.Now;
+                value.Item3.Value = newpath;
             }
 
             return true;
@@ -83,10 +105,11 @@ namespace Exceptionless.Storage {
                 throw new ArgumentNullException(nameof(path));
 
             lock (_lock) {
-                if (!_storage.ContainsKey(path))
+                if (!_storage.TryGetValue(path, out var value))
                     return false;
 
                 _storage.Remove(path);
+                _evictionOrder.Remove(value.Item3);
             }
 
             return true;
@@ -104,8 +127,10 @@ namespace Exceptionless.Storage {
         }
 
         public void Dispose() {
-            if (_storage != null)
+            lock (_lock) {
                 _storage.Clear();
+                _evictionOrder.Clear();
+            }
         }
     }
 }
