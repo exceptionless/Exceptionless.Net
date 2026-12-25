@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Exceptionless.Logging;
 using Exceptionless.Models.Data;
 using Exceptionless.Services;
@@ -8,10 +9,31 @@ namespace Exceptionless {
     public class ExceptionlessWindowsEnvironmentInfoCollector : DefaultEnvironmentInfoCollector {
         public ExceptionlessWindowsEnvironmentInfoCollector(ExceptionlessConfiguration config, IExceptionlessLog log) : base(config, log) { }
 
-        public override EnvironmentInfo GetEnvironmentInfo() {
-            EnvironmentInfo info = base.GetEnvironmentInfo();
+
+        protected override bool RequiresEnvironmentInfoSnapshot => true;
+
+        protected override void PopulateAdditionalInfo(EnvironmentInfo info) {
             PopulateHandleInfo(info);
-            return info;
+
+            try {
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                    PopulateWindowCount(info);
+            } catch (Exception ex) {
+                Log.FormattedWarn(typeof(ExceptionlessWindowsEnvironmentInfoCollector), "Unable to get the open window count. Error message: {0}", ex.Message);
+            }
+        }
+
+        // Resolve desktop assemblies inside the caller's try block, even when the runtime is missing.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PopulateWindowCount(EnvironmentInfo info) {
+#if WINFORMS
+            info.Data["OpenFormCount"] = System.Windows.Forms.Application.OpenForms.Count;
+#elif WPF
+            // Never wait for the dispatcher while reporting a background error.
+            System.Windows.Application app = System.Windows.Application.Current;
+            if (app?.Dispatcher != null && !app.Dispatcher.HasShutdownStarted && app.Dispatcher.CheckAccess())
+                info.Data["OpenWindowCount"] = app.Windows.Count;
+#endif
         }
 
         private void PopulateHandleInfo(EnvironmentInfo info) {
