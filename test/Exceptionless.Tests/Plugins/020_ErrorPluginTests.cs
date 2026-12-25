@@ -422,6 +422,48 @@ namespace Exceptionless.Tests.Plugins {
 #endif
 
         [Fact]
+        public void ToErrorModel_WhenModuleDataIsChanged_DoesNotAffectLaterReports() {
+            // Arrange
+            using var client = new ExceptionlessClient();
+            var first = new Exception().ToErrorModel(client);
+            var name = typeof(ErrorPluginTests).Assembly.GetName().Name;
+            var module = Assert.Single(first.Modules, m => m.Name == name);
+            module.ModuleId = -42;
+            module.Data["report-only"] = true;
+
+            // Act
+            var second = new Exception().ToErrorModel(client);
+
+            // Assert
+            var other = Assert.Single(second.Modules, m => m.Name == name);
+            Assert.Equal(-42, module.ModuleId);
+            Assert.DoesNotContain("report-only", other.Data.Keys);
+            Assert.Equal(second.Modules.IndexOf(other) + 1, other.ModuleId);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ToErrorModel_WithInnerException_UsesTheOuterReportsModuleIds(bool includeModules) {
+            // Arrange
+            using var client = new ExceptionlessClient();
+            client.Configuration.IncludeModules = includeModules;
+            Exception inner = Record.Exception((Action)(() => throw new InvalidOperationException()));
+
+            // Act
+            var error = new Exception("outer", inner).ToErrorModel(client);
+
+            // Assert
+            var frame = error.Inner.StackTrace[0];
+            if (includeModules)
+                Assert.Equal(typeof(ErrorPluginTests).Assembly.GetName().Name, error.Modules[frame.ModuleId - 1].Name);
+            else {
+                Assert.Empty(error.Modules);
+                Assert.Equal(-1, frame.ModuleId);
+            }
+        }
+
+        [Fact]
         public void WillPreserveLineBreaks() {
             const string message = "Test\r\nLine\r\n\tBreaks";
 
