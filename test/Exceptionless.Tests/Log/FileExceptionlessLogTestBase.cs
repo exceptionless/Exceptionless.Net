@@ -37,7 +37,7 @@ namespace Exceptionless.Tests.Log {
                 var stopwatch = Stopwatch.StartNew();
                 string contents;
                 do {
-                    await Task.Delay(100);
+                    await Task.Delay(100, TestContext.Current.CancellationToken);
                     contents = log.GetFileContents();
                 } while (!contents.Contains(expected) && stopwatch.Elapsed < timeout);
 
