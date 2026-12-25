@@ -4,7 +4,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using Exceptionless.Dependency;
 using Exceptionless.Extensions.Logging;
+using Exceptionless.Logging;
 using Exceptionless.Models;
+using Exceptionless.Queue;
+using Exceptionless.Storage;
 using Exceptionless.Submission;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -136,6 +139,65 @@ namespace Exceptionless.Tests.Platforms {
             var providers = services.Where(d => d.ServiceType == typeof(ILoggerProvider)).ToList();
             Assert.Equal(4, providers.Count);
             Assert.All(providers, d => Assert.NotNull(d.ImplementationFactory));
+        }
+
+        [Fact]
+        public void Dispose_WithConfigureAction_StopsTheQueueOfItsOwnClient() {
+            // Arrange
+            var queue = new Mock<IEventQueue>();
+            queue.Setup(q => q.ProcessAsync()).Returns(Task.CompletedTask);
+            var provider = new ExceptionlessLoggerProvider(c => {
+                c.ApiKey = "test-api-key";
+                c.Resolver.Register(typeof(IEventQueue), () => queue.Object);
+            });
+
+            // Act
+            provider.Dispose();
+
+            // Assert
+            queue.Verify(q => q.ProcessAsync(), Times.Once);
+            queue.Verify(q => q.Dispose(), Times.Once);
+        }
+
+        [Fact]
+        public void Dispose_WithSuppliedClient_LeavesTheQueueRunning() {
+            // Arrange
+            var queue = new Mock<IEventQueue>();
+            queue.Setup(q => q.ProcessAsync()).Returns(Task.CompletedTask);
+            using var client = new ExceptionlessClient(c => {
+                c.ApiKey = "test-api-key";
+                c.Resolver.Register(typeof(IEventQueue), () => queue.Object);
+            });
+            var provider = new ExceptionlessLoggerProvider(client);
+
+            // Act
+            provider.Dispose();
+
+            // Assert
+            queue.Verify(q => q.ProcessAsync(), Times.Once);
+            queue.Verify(q => q.Dispose(), Times.Never);
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenDisposedWhileSending_ReleasesTheUnsentBatch() {
+            // Arrange
+            using var storage = new InMemoryObjectStorage();
+            var response = new TaskCompletionSource<SubmissionResponse>();
+            var submissionClient = new Mock<ISubmissionClient>();
+            submissionClient.Setup(c => c.PostEventsAsync(It.IsAny<IEnumerable<Event>>(), It.IsAny<ExceptionlessConfiguration>(), It.IsAny<IJsonSerializer>())).Returns(response.Task);
+            var config = new ExceptionlessConfiguration(Mock.Of<IDependencyResolver>()) { ApiKey = "test-api-key" };
+            var queue = new DefaultEventQueue(config, new NullExceptionlessLog(), submissionClient.Object, storage, Mock.Of<IJsonSerializer>());
+            queue.Enqueue(new Event());
+            var sending = queue.ProcessAsync();
+
+            // Act
+            queue.Dispose();
+            response.SetResult(new SubmissionResponse(503));
+            await sending;
+
+            // Assert
+            var file = Assert.Single(storage.GetObjectList());
+            Assert.EndsWith(".1.json", file.Path);
         }
     }
 }

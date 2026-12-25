@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using System;
+using Exceptionless.Dependency;
 
 namespace Exceptionless.Extensions.Logging {
     public class ExceptionlessLoggerProvider : ILoggerProvider {
@@ -42,8 +43,12 @@ namespace Exceptionless.Extensions.Logging {
 
         public void Dispose() {
             _client.ProcessQueueAsync().ConfigureAwait(false).GetAwaiter().GetResult();
-            if (_shouldDispose)
-                ((IDisposable)_client).Dispose();
+            if (!_shouldDispose)
+                return;
+
+            // The queue timer would otherwise keep this client alive and sending after it is disposed.
+            _client.Configuration.Resolver.GetEventQueue().Dispose();
+            ((IDisposable)_client).Dispose();
         }
     }
 }

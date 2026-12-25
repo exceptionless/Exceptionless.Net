@@ -143,7 +143,7 @@ namespace Exceptionless.Queue {
 
             _log.Info(typeof(DefaultEventQueue), $"Suspending processing for: {duration.Value}.");
             _suspendProcessingUntil = DateTime.Now.Add(duration.Value);
-            _queueTimer.Change(duration.Value, _processQueueInterval);
+            _queueTimer?.Change(duration.Value, _processQueueInterval);
 
             if (discardFutureQueuedItems)
                 _discardQueuedItemsUntil = DateTime.Now.Add(duration.Value);
