@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Running;
@@ -27,6 +28,88 @@ namespace Exceptionless.Tests.Plugins {
             Assert.Single(client.Configuration.Plugins);
             client.Configuration.RemovePlugin<EnvironmentInfoPlugin>();
             Assert.Empty(client.Configuration.Plugins);
+        }
+
+        [Fact]
+        public void AddPlugin_WhenChangedConcurrently_PreservesPriorityOrder() {
+            // Arrange
+            using var client = CreateClient();
+            var config = client.Configuration;
+            foreach (var plugin in config.Plugins)
+                config.RemovePlugin(plugin.Key);
+
+            // Act
+            Parallel.For(0, 100, i => {
+                config.AddPlugin($"plugin-{i}", i, ctx => { });
+                if (i % 2 == 0)
+                    config.RemovePlugin($"plugin-{i}");
+            });
+
+            // Assert
+            Assert.Equal(Enumerable.Range(0, 100).Where(i => i % 2 != 0), config.Plugins.Select(p => p.Priority));
+        }
+
+        [Fact]
+        public void Run_WhenPluginsChangeDuringRun_AppliesChangesOnTheNextRun() {
+            // Arrange
+            using var client = CreateClient();
+            var config = client.Configuration;
+            foreach (var plugin in config.Plugins)
+                config.RemovePlugin(plugin.Key);
+
+            var calls = new List<string>();
+            config.AddPlugin("second", 2, ctx => calls.Add("second"));
+            config.AddPlugin("first", 1, ctx => {
+                calls.Add("first");
+                config.RemovePlugin("second");
+            });
+            var context = new EventPluginContext(client, new Event());
+
+            // Act
+            EventPluginManager.Run(context);
+            config.AddPlugin("first", 3, ctx => calls.Add("replacement"));
+            config.AddPlugin("new", 2, ctx => calls.Add("new"));
+            EventPluginManager.Run(context);
+
+            // Assert
+            Assert.Equal(new[] { "first", "second", "new", "replacement" }, calls);
+        }
+
+        [Fact]
+        public void AddPlugin_WithSamePriority_PreservesRegistrationOrder() {
+            // Arrange
+            using var client = CreateClient();
+            var config = client.Configuration;
+            foreach (var plugin in config.Plugins)
+                config.RemovePlugin(plugin.Key);
+
+            // Act
+            for (int i = 0; i < 10; i++)
+                config.AddPlugin($"plugin-{i}", 5, ctx => { });
+
+            // Assert
+            Assert.Equal(Enumerable.Range(0, 10).Select(i => $"plugin-{i}"), config.Plugins.Select(p => p.Key));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Run_WhenPluginCannotBeCreated_RunsTheRemainingPlugins(bool throws) {
+            // Arrange
+            using var client = CreateClient();
+            var config = client.Configuration;
+            foreach (var plugin in config.Plugins)
+                config.RemovePlugin(plugin.Key);
+
+            config.AddPlugin("broken", 1, _ => throws ? throw new InvalidOperationException() : (IEventPlugin)null);
+            config.AddPlugin("add-tag", 2, ctx => ctx.Event.Tags.Add("ran"));
+            var context = new EventPluginContext(client, new Event());
+
+            // Act
+            EventPluginManager.Run(context);
+
+            // Assert
+            Assert.Contains("ran", context.Event.Tags);
         }
 
         [Fact]
