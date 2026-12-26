@@ -9,7 +9,8 @@ using System.Text;
 
 namespace System.Diagnostics
 {
-    internal partial class EnhancedStackTrace : StackTrace, IEnumerable<EnhancedStackFrame>
+    // CUSTOM: Doesn't derive from StackTrace, because EnhancedStackFrame no longer derives from StackFrame.
+    internal partial class EnhancedStackTrace : IEnumerable<EnhancedStackFrame>
     {
         public static EnhancedStackTrace Current() => new EnhancedStackTrace(new StackTrace(1 /* skip this one frame */, true));
 
@@ -51,14 +52,14 @@ namespace System.Diagnostics
         /// Gets the number of frames in the stack trace.
         /// </summary>
         /// <returns>The number of frames in the stack trace.</returns>
-        public override int FrameCount => _frames.Count;
+        public int FrameCount => _frames.Count;
 
         /// <summary>
         /// Gets the specified stack frame.
         /// </summary>
         /// <param name="index">The index of the stack frame requested.</param>
         /// <returns>The specified stack frame.</returns>
-        public override StackFrame GetFrame(int index) => _frames[index];
+        public EnhancedStackFrame GetFrame(int index) => _frames[index];
 
         /// <summary>
         ///     Returns a copy of all stack frames in the current stack trace.
@@ -67,7 +68,7 @@ namespace System.Diagnostics
         ///     An array of type System.Diagnostics.StackFrame representing the function calls
         ///     in the stack trace.
         /// </returns>
-        public override StackFrame[] GetFrames() => _frames.ToArray();
+        public EnhancedStackFrame[] GetFrames() => _frames.ToArray();
 
         /// <summary>
         /// Builds a readable representation of the stack trace.
