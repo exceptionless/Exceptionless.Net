@@ -41,9 +41,10 @@ namespace Exceptionless.Extensions.Logging {
         }
 
         public void Dispose() {
-            _client.ProcessQueueAsync().ConfigureAwait(false).GetAwaiter().GetResult();
             if (_shouldDispose)
                 ((IDisposable)_client).Dispose();
+            else
+                _client.ProcessQueueAsync().ConfigureAwait(false).GetAwaiter().GetResult();
         }
     }
 }
