@@ -122,15 +122,36 @@ namespace Exceptionless.Tests.Queue {
         }
 
         [Fact]
+        public async Task ProcessAsync_WithOversizedEventsInFirstBatch_KeepsBatchSizeForBacklog() {
+            // Arrange
+            using var queue = CreateQueue(200, batch => batch.Intersect(_requests[0].Where((_, index) => index % 5 == 0)).Any() ? 413 : 200);
+
+            // Act
+            await queue.ProcessAsync();
+
+            // Assert
+            Assert.Equal(new[] { 50, 50, 50 }, _requests.Where(batch => !batch.Intersect(_requests[0]).Any()).Select(batch => batch.Length));
+            Assert.Equal(190, _posted.Where(post => post.Response.Success).Sum(post => post.Events.Count));
+            Assert.Empty(_storage.GetObjectList());
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenOverQuotaAndStorageThrows_DiscardsNewEvents() {
+            // Arrange
+            using var queue = CreateQueue(4, batch => batch.Length == 4 ? 413 : 402, CreateStorageWithFailingDeletes());
+
+            // Act
+            await queue.ProcessAsync();
+
+            // Assert
+            Assert.Equal(new[] { 4, 2 }, _requests.Select(batch => batch.Length));
+            Assert.True(queue.AreQueuedItemsDiscarded);
+        }
+
+        [Fact]
         public async Task ProcessAsync_WhenStorageThrowsAfterASplit_ReleasesThePendingHalf() {
             // Arrange
-            var storage = new Mock<IObjectStorage>();
-            storage.Setup(s => s.SaveObject(It.IsAny<string>(), It.IsAny<Event>())).Returns((string path, Event ev) => _storage.SaveObject(path, ev));
-            storage.Setup(s => s.GetObject<Event>(It.IsAny<string>())).Returns((string path) => _storage.GetObject<Event>(path));
-            storage.Setup(s => s.RenameObject(It.IsAny<string>(), It.IsAny<string>())).Returns((string from, string to) => _storage.RenameObject(from, to));
-            storage.Setup(s => s.GetObjectList(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<DateTime?>())).Returns((string pattern, int? limit, DateTime? max) => _storage.GetObjectList(pattern, limit, max));
-            storage.Setup(s => s.DeleteObject(It.IsAny<string>())).Throws<IOException>();
-            using var queue = CreateQueue(4, batch => batch.Length == 4 ? 413 : 200, storage.Object);
+            using var queue = CreateQueue(4, batch => batch.Length == 4 ? 413 : 200, CreateStorageWithFailingDeletes());
 
             // Act
             await queue.ProcessAsync();
@@ -144,6 +165,16 @@ namespace Exceptionless.Tests.Queue {
             var files = _storage.GetObjectList();
             Assert.All(files, file => Assert.EndsWith(".1.json", file.Path));
             Assert.Equal(expected.OrderBy(id => id), files.Select(file => _storage.GetObject<Event>(file.Path).Message).OrderBy(id => id));
+        }
+
+        private IObjectStorage CreateStorageWithFailingDeletes() {
+            var storage = new Mock<IObjectStorage>();
+            storage.Setup(s => s.SaveObject(It.IsAny<string>(), It.IsAny<Event>())).Returns((string path, Event ev) => _storage.SaveObject(path, ev));
+            storage.Setup(s => s.GetObject<Event>(It.IsAny<string>())).Returns((string path) => _storage.GetObject<Event>(path));
+            storage.Setup(s => s.RenameObject(It.IsAny<string>(), It.IsAny<string>())).Returns((string from, string to) => _storage.RenameObject(from, to));
+            storage.Setup(s => s.GetObjectList(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<DateTime?>())).Returns((string pattern, int? limit, DateTime? max) => _storage.GetObjectList(pattern, limit, max));
+            storage.Setup(s => s.DeleteObject(It.IsAny<string>())).Throws<IOException>();
+            return storage.Object;
         }
 
         private DefaultEventQueue CreateQueue(int count, Func<string[], int> getStatusCode, IObjectStorage storage = null) {

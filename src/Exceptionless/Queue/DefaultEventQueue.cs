@@ -61,6 +61,7 @@ namespace Exceptionless.Queue {
                 DateTime? suspendedUntil = _suspendProcessingUntil;
                 int batchSize = _config.SubmissionBatchSize;
                 int largestAcceptedSplit = 0;
+                bool discardedOversizedEvent = false;
                 var batch = _storage.GetEventBatch(queueName, batchSize, maxCreatedDate);
                 while (batch.Count > 0) {
                     var action = BatchAction.Delete;
@@ -80,10 +81,9 @@ namespace Exceptionless.Queue {
                             action = BatchAction.Release;
                         } else if (response.PaymentRequired) {
                             _log.Warn(typeof(DefaultEventQueue), "Too many events have been submitted, please upgrade your plan.");
+                            SuspendProcessing(discardFutureQueuedItems: true, clearQueue: true);
                             while (pendingBatches?.Count > 0)
                                 _storage.DeleteBatch(pendingBatches.Pop());
-
-                            SuspendProcessing(discardFutureQueuedItems: true, clearQueue: true);
                         } else if (response.UnableToAuthenticate) {
                             // The api key was suspended or could not be authorized.
                             _log.Error(typeof(DefaultEventQueue), "Unable to authenticate, please check your configuration. The event will not be submitted.");
@@ -98,6 +98,7 @@ namespace Exceptionless.Queue {
                                 action = BatchAction.Split;
                             } else {
                                 _log.Error(typeof(DefaultEventQueue), "Discarding an event that is too large to submit on its own.");
+                                discardedOversizedEvent = true;
                             }
                         } else {
                             _log.Error(typeof(DefaultEventQueue), response.Exception,
@@ -143,8 +144,8 @@ namespace Exceptionless.Queue {
                         continue;
                     }
 
-                    // Don't rediscover the server's limit for every batch in a backlog.
-                    if (largestAcceptedSplit > 0)
+                    // Don't rediscover the server's limit for every batch in a backlog. Splits around a single oversized event don't show that limit.
+                    if (largestAcceptedSplit > 0 && !discardedOversizedEvent)
                         batchSize = Math.Min(batchSize, largestAcceptedSplit);
 
                     batch = _storage.GetEventBatch(queueName, batchSize, maxCreatedDate);
