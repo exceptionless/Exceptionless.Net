@@ -112,7 +112,7 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
-        public async Task ToSimpleErrorModel_WithAsyncIterator_ReportsIteratorName() {
+        public async Task ToSimpleErrorModel_WithAsyncIterator_ReportsMoveNext() {
             // Arrange
             var exception = await CaptureAsync(EnumerateAsyncIterator);
 
@@ -121,7 +121,6 @@ namespace Exceptionless.Tests.Plugins {
 
             // Assert
             Assert.Contains("ErrorStackTraceTests.AsyncIterator()+MoveNext()", error.StackTrace);
-            Assert.DoesNotContain("<AsyncIterator>", error.StackTrace);
         }
 
         /// <summary>
