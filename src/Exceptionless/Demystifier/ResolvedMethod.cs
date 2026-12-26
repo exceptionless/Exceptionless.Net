@@ -36,7 +36,7 @@ namespace System.Diagnostics
         public EnumerableIList<ResolvedParameter> SubMethodParameters { get; set; }
         public int RecurseCount { get; internal set; }
 
-        // Parameters are read-only after resolution, but recursion counts belong to a single frame.
+        // CUSTOM: Parameters are read-only after resolution, but recursion counts belong to a single frame.
         internal ResolvedMethod CopyForFrame() => (ResolvedMethod)MemberwiseClone();
 
         internal bool IsSequentialEquivalent(ResolvedMethod obj)

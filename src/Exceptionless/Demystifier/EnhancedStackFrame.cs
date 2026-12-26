@@ -5,6 +5,7 @@ using System.Reflection;
 
 namespace System.Diagnostics
 {
+    // CUSTOM: Doesn't derive from StackFrame, whose constructor captures the current stack for every frame.
     internal class EnhancedStackFrame
     {
         private readonly string? _fileName;

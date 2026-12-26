@@ -9,6 +9,7 @@ using System.Text;
 
 namespace System.Diagnostics
 {
+    // CUSTOM: Doesn't derive from StackTrace, because EnhancedStackFrame no longer derives from StackFrame.
     internal partial class EnhancedStackTrace : IEnumerable<EnhancedStackFrame>
     {
         public static EnhancedStackTrace Current() => new EnhancedStackTrace(new StackTrace(1 /* skip this one frame */, true));

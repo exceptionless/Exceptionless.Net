@@ -13,7 +13,6 @@ using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Utility;
 using Module = Exceptionless.Models.Data.Module;
-using StackFrame = System.Diagnostics.StackFrame;
 
 namespace Exceptionless {
     internal static class ToErrorModelExtensions {

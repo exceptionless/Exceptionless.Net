@@ -21,7 +21,7 @@ namespace System.Diagnostics
     {
         private static readonly Type? StackTraceHiddenAttributeType = Type.GetType("System.Diagnostics.StackTraceHiddenAttribute", false);
 
-        // A method can refer back to its assembly. Weak keys allow collectible contexts to unload.
+        // CUSTOM: Cache resolved methods. A method can refer back to its assembly. Weak keys allow collectible contexts to unload.
         private static readonly ConditionalWeakTable<MethodBase, ResolvedMethod> MethodCache = new();
         private static readonly ResolvedMethod HiddenMethod = new();
 
@@ -66,6 +66,7 @@ namespace System.Diagnostics
                         continue;
                     }
 
+                    // CUSTOM: Resolve each method once.
                     var resolvedMethod = MethodCache.GetValue(method, static key =>
                         ShowInStackTrace(key) ? GetMethodDisplayString(key) : HiddenMethod);
 
