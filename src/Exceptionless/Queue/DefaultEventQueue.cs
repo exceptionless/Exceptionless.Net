@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -49,6 +50,7 @@ namespace Exceptionless.Queue {
                 return;
             }
 
+            Stack<IList<Tuple<ObjectInfo, Event>>> pendingBatches = null;
             try {
                 _log.Trace(typeof(DefaultEventQueue), "Processing queue...");
                 string queueName = _config.GetQueueName();
@@ -56,25 +58,32 @@ namespace Exceptionless.Queue {
                 _storage.ReleaseStaleLocks(queueName);
 
                 DateTime maxCreatedDate = DateTime.Now;
+                DateTime? suspendedUntil = _suspendProcessingUntil;
                 int batchSize = _config.SubmissionBatchSize;
+                int largestAcceptedSplit = 0;
+                bool discardedOversizedEvent = false;
                 var batch = _storage.GetEventBatch(queueName, batchSize, maxCreatedDate);
-                while (batch.Any()) {
-                    bool deleteBatch = true;
+                while (batch.Count > 0) {
+                    var action = BatchAction.Delete;
 
                     try {
                         var events = batch.Select(b => b.Item2).ToList();
                         var response = await _client.PostEventsAsync(events, _config, _serializer).ConfigureAwait(false);
                         if (response.Success) {
+                            if (pendingBatches != null)
+                                largestAcceptedSplit = Math.Max(largestAcceptedSplit, batch.Count);
+
                             _log.FormattedInfo(typeof(DefaultEventQueue), "Sent {0} events to \"{1}\".", batch.Count, _config.ServerUrl);
                         } else if (response.ServiceUnavailable) {
                             // You are currently over your rate limit or the servers are under stress.
                             _log.Error(typeof(DefaultEventQueue), "Server returned service unavailable.");
                             SuspendProcessing();
-                            deleteBatch = false;
+                            action = BatchAction.Release;
                         } else if (response.PaymentRequired) {
-                            // If the organization over the rate limit then discard the event.
                             _log.Warn(typeof(DefaultEventQueue), "Too many events have been submitted, please upgrade your plan.");
                             SuspendProcessing(discardFutureQueuedItems: true, clearQueue: true);
+                            while (pendingBatches?.Count > 0)
+                                _storage.DeleteBatch(pendingBatches.Pop());
                         } else if (response.UnableToAuthenticate) {
                             // The api key was suspended or could not be authorized.
                             _log.Error(typeof(DefaultEventQueue), "Unable to authenticate, please check your configuration. The event will not be submitted.");
@@ -84,46 +93,85 @@ namespace Exceptionless.Queue {
                             _log.FormattedError(typeof(DefaultEventQueue), "Error while trying to submit data: {0}", response.Message);
                             SuspendProcessing(TimeSpan.FromHours(4));
                         } else if (response.RequestEntityTooLarge) {
-                            if (batchSize > 1) {
-                                _log.Error(typeof(DefaultEventQueue), "Event submission discarded for being too large. The event will be retried with a smaller batch size.");
-                                batchSize = Math.Max(1, (int)Math.Round(batchSize / 1.5d, 0));
-                                deleteBatch = false;
+                            if (batch.Count > 1) {
+                                _log.Warn(typeof(DefaultEventQueue), "Event batch is too large. Retrying in smaller batches.");
+                                action = BatchAction.Split;
                             } else {
-                                _log.Error(typeof(DefaultEventQueue), "Event submission discarded for being too large. The event will not be submitted.");
+                                _log.Error(typeof(DefaultEventQueue), "Discarding an event that is too large to submit on its own.");
+                                discardedOversizedEvent = true;
                             }
-                        } else if (!response.Success) {
-                            _log.Error(typeof(DefaultEventQueue), response.Exception, 
-                                String.IsNullOrEmpty(response.Message) ? "An error occurred while submitting events." : 
+                        } else {
+                            _log.Error(typeof(DefaultEventQueue), response.Exception,
+                                String.IsNullOrEmpty(response.Message) ? "An error occurred while submitting events." :
                                 String.Concat("An error occurred while submitting events: ", response.Message));
                             SuspendProcessing();
-                            deleteBatch = false;
+                            action = BatchAction.Release;
                         }
 
                         OnEventsPosted(new EventsPostedEventArgs { Events = events, Response = response });
                     } catch (AggregateException ex) {
                         _log.Error(typeof(DefaultEventQueue), ex, String.Concat("An error occurred while submitting events: ", ex.Flatten().Message));
                         SuspendProcessing();
-                        deleteBatch = false;
+                        action = BatchAction.Release;
                     } catch (Exception ex) {
                         _log.Error(typeof(DefaultEventQueue), ex, String.Concat("An error occurred while submitting events: ", ex.Message));
                         SuspendProcessing();
-                        deleteBatch = false;
+                        action = BatchAction.Release;
                     }
 
-                    if (deleteBatch)
+                    bool suspendedByThisPass = _suspendProcessingUntil != suspendedUntil;
+                    if (action == BatchAction.Split && !suspendedByThisPass) {
+                        // Keep the original locks so splitting doesn't consume another queue attempt.
+                        int midpoint = batch.Count / 2;
+                        pendingBatches ??= new();
+                        pendingBatches.Push(batch.Skip(midpoint).ToList());
+                        batch = batch.Take(midpoint).ToList();
+                        continue;
+                    }
+
+                    if (action == BatchAction.Delete)
                         _storage.DeleteBatch(batch);
                     else
                         _storage.ReleaseBatch(batch);
 
-                    if (!deleteBatch || IsQueueProcessingSuspended)
+                    // An explicit flush while suspended still finishes the batch it started.
+                    bool hasPendingBatches = pendingBatches?.Count > 0;
+                    if (action != BatchAction.Delete || suspendedByThisPass || (IsQueueProcessingSuspended && !hasPendingBatches))
                         break;
+
+                    if (hasPendingBatches) {
+                        batch = pendingBatches.Pop();
+                        continue;
+                    }
+
+                    // Don't rediscover the server's limit for every batch in a backlog. Splits around a single oversized event don't show that limit.
+                    if (largestAcceptedSplit > 0 && !discardedOversizedEvent)
+                        batchSize = Math.Min(batchSize, largestAcceptedSplit);
 
                     batch = _storage.GetEventBatch(queueName, batchSize, maxCreatedDate);
                 }
             } catch (Exception ex) {
                 _log.Error(typeof(DefaultEventQueue), ex, String.Concat("An error occurred processing the queue: ", ex.Message));
                 SuspendProcessing();
+            } finally {
+                ReleasePendingBatches(pendingBatches);
             }
+        }
+
+        private void ReleasePendingBatches(Stack<IList<Tuple<ObjectInfo, Event>>> pendingBatches) {
+            while (pendingBatches?.Count > 0) {
+                try {
+                    _storage.ReleaseBatch(pendingBatches.Pop());
+                } catch (Exception ex) {
+                    _log.Error(typeof(DefaultEventQueue), ex, String.Concat("An error occurred releasing unsent events: ", ex.Message));
+                }
+            }
+        }
+
+        private enum BatchAction {
+            Delete,
+            Release,
+            Split
         }
 
         private async void OnProcessQueueAsync(object state) {
