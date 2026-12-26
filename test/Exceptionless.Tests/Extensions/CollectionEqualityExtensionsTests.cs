@@ -134,6 +134,28 @@ namespace Exceptionless.Tests.Extensions {
             Assert.Equal(2, distinctRequests);
         }
 
+        [Theory]
+        [InlineData("array")]
+        [InlineData("nested array")]
+        [InlineData("list")]
+        [InlineData("dictionary")]
+        [InlineData("hashtable")]
+        public void GetHashCode_ModelInsideItsOwnCollection_DoesNotOverflow(string kind) {
+            // Arrange
+            var first = new RequestInfo();
+            first.Data["loop"] = CreateCollection(kind, first);
+            var second = new RequestInfo();
+            second.Data["loop"] = CreateCollection(kind, second);
+
+            // Act
+            int firstHash = first.GetHashCode();
+            bool areEqual = first.Equals(second);
+
+            // Assert
+            Assert.Equal(firstHash, first.GetHashCode());
+            Assert.False(areEqual);
+        }
+
         [Fact]
         public void GetHashCode_SelfReferencingList_DoesNotOverflow() {
             // Arrange
@@ -150,11 +172,11 @@ namespace Exceptionless.Tests.Extensions {
             Assert.Equal(firstHash, secondHash);
         }
 
-        private static object CreateCollection(string kind, string value) {
+        private static object CreateCollection<T>(string kind, T value) {
             return kind switch {
                 "array" => new object[] { 1, value },
-                "nested array" => new[] { new[] { "a" }, new[] { value } },
-                "list" => new List<string> { "a", value },
+                "nested array" => new[] { new T[0], new[] { value } },
+                "list" => new List<T> { value },
                 "dictionary" => new Dictionary<string, object> { { "a", 1 }, { "b", new[] { value } } },
                 "hashtable" => new Hashtable { { value, 1 } },
                 _ => throw new ArgumentOutOfRangeException(nameof(kind))

@@ -1,6 +1,8 @@
 ﻿using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using Exceptionless.Models;
 
 namespace Exceptionless {
     internal static class CollectionEqualityExtensions {
@@ -129,7 +131,7 @@ namespace Exceptionless {
             if (ReferenceEquals(source, other))
                 return true;
 
-            if (source == null || other == null)
+            if (source == null || other == null || IsNestedModel(source, depth))
                 return false;
 
             if (depth < MAX_NESTED_DEPTH) {
@@ -171,12 +173,15 @@ namespace Exceptionless {
             if (value == null)
                 return 0;
 
+            if (IsNestedModel(value, depth))
+                return RuntimeHelpers.GetHashCode(value);
+
             if (depth < MAX_NESTED_DEPTH) {
                 unchecked {
                     if (value is IDictionary dictionary) {
                         var entryHashes = new List<int>(dictionary.Count);
                         foreach (DictionaryEntry entry in dictionary)
-                            entryHashes.Add((entry.Key.GetHashCode() * 397) ^ GetValueHashCode(entry.Value, depth + 1));
+                            entryHashes.Add((GetValueHashCode(entry.Key, depth + 1) * 397) ^ GetValueHashCode(entry.Value, depth + 1));
 
                         entryHashes.Sort();
                         int hashCode = 23;
@@ -198,6 +203,10 @@ namespace Exceptionless {
 
             return value.GetHashCode();
         }
+
+        // Models hash and compare their own collections, which starts again at depth 0. An event in one of its own collections
+        // would never end, so models inside a nested collection are only equal to themselves.
+        private static bool IsNestedModel(object value, int depth) => depth > 0 && value is IData;
 
         // Lists that describe their own schema can't be identified by their items alone. For example, enumerating a
         // Json.NET JObject loses the property names, so { "a": 1 } and { "b": 1 } would look the same.
