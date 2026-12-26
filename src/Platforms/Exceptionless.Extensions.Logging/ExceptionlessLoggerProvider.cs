@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using Exceptionless.Dependency;
+using Microsoft.Extensions.Logging;
 using System;
 
 namespace Exceptionless.Extensions.Logging {
@@ -41,10 +42,14 @@ namespace Exceptionless.Extensions.Logging {
         }
 
         public void Dispose() {
-            if (_shouldDispose)
-                ((IDisposable)_client).Dispose();
-            else
+            if (!_shouldDispose) {
                 _client.ProcessQueueAsync().ConfigureAwait(false).GetAwaiter().GetResult();
+                return;
+            }
+
+            // The client only sends a queue that was used. An earlier run can have saved events to disk, so create the queue even if this run didn't log anything.
+            _client.Configuration.Resolver.GetEventQueue();
+            ((IDisposable)_client).Dispose();
         }
     }
 }
