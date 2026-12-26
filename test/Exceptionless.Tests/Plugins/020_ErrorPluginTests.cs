@@ -421,6 +421,69 @@ namespace Exceptionless.Tests.Plugins {
         }
 #endif
 
+        private static class FailingStaticConstructor {
+            private static readonly Func<int> _factory = () => throw new InvalidOperationException("real cause");
+            private static readonly int _value = _factory();
+
+            public static int GetValue() => _value;
+        }
+
+        [Fact]
+        public void ToErrorModel_LambdaFailsInStaticConstructor_PreservesInnerStackTrace() {
+            // Arrange
+            var client = CreateClient();
+            var exception = Assert.Throws<TypeInitializationException>(() => FailingStaticConstructor.GetValue());
+            var expected = new System.Diagnostics.StackTrace(exception.InnerException, false).GetFrames();
+
+            // Act
+            var error = exception.ToErrorModel(client);
+
+            // Assert
+            Assert.Equal(2, expected.Length);
+            Assert.NotEmpty(error.StackTrace);
+            Assert.Equal("real cause", error.Inner.Message);
+            Assert.Equal(expected.Select(f => f.GetMethod().Name), error.Inner.StackTrace.Select(f => f.Name));
+        }
+
+        private sealed class StubStackTrace : System.Diagnostics.StackTrace {
+            private readonly System.Diagnostics.StackFrame[] _frames;
+
+            public StubStackTrace(params MethodBase[] methods) => _frames = methods.Select(m => new StubStackFrame(m)).ToArray();
+
+            public override System.Diagnostics.StackFrame[] GetFrames() => _frames;
+        }
+
+        private sealed class StubStackFrame : System.Diagnostics.StackFrame {
+            private readonly MethodBase _method;
+
+            public StubStackFrame(MethodBase method) => _method = method;
+
+            public override MethodBase GetMethod() => _method;
+
+            public override string GetFileName() => "stub.cs";
+        }
+
+        [Fact]
+        public void GetFrames_MethodCannotBeResolved_PreservesAllFrames() {
+            // Arrange
+            var resolvable = typeof(ErrorPluginTests).GetMethod(nameof(WillPreserveLineBreaks));
+            var unresolvable = new Moq.Mock<MethodInfo>();
+            unresolvable.Setup(m => m.Name).Returns("Unresolvable");
+            unresolvable.Setup(m => m.DeclaringType).Returns(typeof(ErrorPluginTests));
+            unresolvable.Setup(m => m.Module).Returns(typeof(ErrorPluginTests).Module);
+            unresolvable.Setup(m => m.ReturnType).Returns(typeof(void));
+            unresolvable.Setup(m => m.GetCustomAttributes(Moq.It.IsAny<Type>(), Moq.It.IsAny<bool>())).Returns(Array.Empty<object>());
+            unresolvable.Setup(m => m.GetCustomAttributesData()).Returns(new List<CustomAttributeData>());
+            unresolvable.Setup(m => m.GetParameters()).Throws(new FileNotFoundException("missing assembly"));
+
+            // Act
+            var frames = System.Diagnostics.EnhancedStackTrace.GetFrames(new StubStackTrace(resolvable, unresolvable.Object, resolvable));
+
+            // Assert
+            Assert.Equal(new[] { resolvable.Name, "Unresolvable", resolvable.Name }, frames.Select(f => f.MethodInfo.Name));
+            Assert.EndsWith("ErrorPluginTests.Unresolvable(?)", frames[1].ToString());
+        }
+
         [Fact]
         public void WillPreserveLineBreaks() {
             const string message = "Test\r\nLine\r\n\tBreaks";

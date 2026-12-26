@@ -101,7 +101,20 @@ namespace System.Diagnostics
             return frames;
         }
 
+        // CUSTOM: A method that can't be resolved keeps its raw name, so it doesn't drop the other frames.
         public static ResolvedMethod GetMethodDisplayString(MethodBase originMethod)
+        {
+            try
+            {
+                return ResolveMethodDisplayString(originMethod);
+            }
+            catch
+            {
+                return new ResolvedMethod { DeclaringType = originMethod.DeclaringType, Name = originMethod.Name };
+            }
+        }
+
+        private static ResolvedMethod ResolveMethodDisplayString(MethodBase originMethod)
         {
             var method = originMethod;
 
@@ -170,7 +183,17 @@ namespace System.Diagnostics
                             var fields = type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                             foreach (var field in fields)
                             {
-                                var value = field.GetValue(field);
+                                object? value;
+                                try
+                                {
+                                    value = field.GetValue(field);
+                                }
+                                catch
+                                {
+                                    // CUSTOM: Reading a field throws when the type's static constructor failed. Keep the lambda name.
+                                    break;
+                                }
+
                                 if (value is Delegate d && d.Target is not null)
                                 {
                                     if (ReferenceEquals(d.Method, originMethod) &&
