@@ -16,16 +16,25 @@ namespace Exceptionless.Dependency {
         private PersistedDictionary _clientData;
         private int _clientCount;
         private bool _isStopped;
+        private bool _isQueueUsed;
 
         public static DefaultServices For(IDependencyResolver resolver) {
             return _services.GetValue(resolver, _ => new DefaultServices());
         }
 
-        public bool HasQueue {
+        /// <summary>
+        /// True if anything resolved the queue, also one that was registered by the app. Plugins can use it without the client.
+        /// </summary>
+        public bool IsQueueUsed {
             get {
                 lock (_lock)
-                    return _queue != null;
+                    return _isQueueUsed || _queue != null;
             }
+        }
+
+        public void MarkQueueAsUsed() {
+            lock (_lock)
+                _isQueueUsed = true;
         }
 
         public DefaultEventQueue Track(DefaultEventQueue queue) {

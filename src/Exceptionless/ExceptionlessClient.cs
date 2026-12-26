@@ -354,7 +354,7 @@ namespace Exceptionless {
         }
 
         private void FlushQueue(Stopwatch stopwatch) {
-            if (!_queue.IsValueCreated && !_defaultServices.HasQueue)
+            if (!_queue.IsValueCreated && !_defaultServices.IsQueueUsed)
                 return;
 
             try {

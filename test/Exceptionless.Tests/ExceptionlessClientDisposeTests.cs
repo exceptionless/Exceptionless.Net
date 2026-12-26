@@ -239,6 +239,20 @@ namespace Exceptionless.Tests {
         }
 
         [Fact]
+        public void Dispose_WithQueueFromAppThatOnlyAPluginUsed_ProcessesIt() {
+            // Arrange
+            var queue = new RecordingQueue();
+            var client = CreateClient(c => c.Resolver.Register<IEventQueue>(queue));
+            client.Configuration.Resolver.GetEventQueue().Enqueue(new Event { Type = Event.KnownTypes.Log, Message = "Test" });
+
+            // Act
+            Dispose(client);
+
+            // Assert
+            Assert.Equal(new[] { "Enqueue", "Process" }, queue.Calls);
+        }
+
+        [Fact]
         public async Task Dispose_WithSharedConfiguration_StopsTheQueueWithTheLastClient() {
             // Arrange
             var configuration = new ExceptionlessConfiguration(DependencyResolver.CreateDefault());

@@ -47,7 +47,7 @@ namespace Exceptionless.Extensions.Logging {
                 return;
             }
 
-            // The client only sends a queue that was used. An earlier run can have saved events to disk, so create the queue even if this run didn't log anything.
+            // The client only sends a queue that was used. An earlier run can have saved events, so resolve the queue even if this run didn't log anything.
             _client.Configuration.Resolver.GetEventQueue();
             ((IDisposable)_client).Dispose();
         }

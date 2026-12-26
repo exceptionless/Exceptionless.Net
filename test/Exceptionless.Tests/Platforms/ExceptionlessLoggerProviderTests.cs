@@ -8,6 +8,7 @@ using Exceptionless.Dependency;
 using Exceptionless.Extensions;
 using Exceptionless.Extensions.Logging;
 using Exceptionless.Models;
+using Exceptionless.Queue;
 using Exceptionless.Submission;
 using Moq;
 using Xunit;
@@ -31,6 +32,22 @@ namespace Exceptionless.Tests.Platforms {
             // Assert
             VerifyPosts(Times.Once());
             Assert.Empty(storage.GetObjectList());
+        }
+
+        [Fact]
+        public void Dispose_WithQueueFromApp_ProcessesIt() {
+            // Arrange
+            var queue = new Mock<IEventQueue>();
+            queue.Setup(q => q.ProcessAsync()).Returns(Task.CompletedTask);
+            var client = CreateClient();
+            client.Configuration.Resolver.Register(queue.Object);
+            var provider = CreateProviderThatDisposes(client);
+
+            // Act
+            provider.Dispose();
+
+            // Assert
+            queue.Verify(q => q.ProcessAsync(), Times.Once());
         }
 
         [Fact]
