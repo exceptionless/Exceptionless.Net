@@ -6,6 +6,7 @@ using Exceptionless.Logging;
 namespace Exceptionless.Plugins.Default {
     [Priority(100)]
     public class HeartbeatPlugin : IEventPlugin, IDisposable {
+        private readonly object _lock = new object();
         private SessionHeartbeat _heartbeat;
         private readonly TimeSpan _interval;
 
@@ -26,22 +27,24 @@ namespace Exceptionless.Plugins.Default {
                 context.Client.Configuration.CurrentSessionIdentifier = user.Identity;
             }
 
-            if (_heartbeat == null) {
-                _heartbeat = new SessionHeartbeat(context.Client.Configuration.CurrentSessionIdentifier, _interval, context.Client);
-            } else if (_heartbeat.SessionIdentifier != context.Client.Configuration.CurrentSessionIdentifier) {
-                if (_heartbeat != null)
-                    _heartbeat.Dispose();
+            lock (_lock) {
+                // A disposed client can still submit events, but must not start sending heartbeats again.
+                if (context.Client.IsDisposed)
+                    return;
 
-                _heartbeat = new SessionHeartbeat(context.Client.Configuration.CurrentSessionIdentifier, _interval, context.Client);
-            } else {
-                if (_heartbeat != null)
+                if (_heartbeat != null && _heartbeat.SessionIdentifier == context.Client.Configuration.CurrentSessionIdentifier) {
                     _heartbeat.DelayNext();
+                    return;
+                }
+
+                _heartbeat?.Dispose();
+                _heartbeat = new SessionHeartbeat(context.Client.Configuration.CurrentSessionIdentifier, _interval, context.Client);
             }
         }
 
         public void Dispose() {
-            if (_heartbeat != null) {
-                _heartbeat.Dispose();
+            lock (_lock) {
+                _heartbeat?.Dispose();
                 _heartbeat = null;
             }
         }

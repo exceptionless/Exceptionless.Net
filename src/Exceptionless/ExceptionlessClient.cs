@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Configuration;
@@ -12,6 +13,7 @@ using Exceptionless.Submission;
 
 namespace Exceptionless {
     public class ExceptionlessClient : IDisposable {
+        private readonly DefaultServices _defaultServices;
         private readonly Timer _updateSettingsTimer;
         private readonly Lazy<IExceptionlessLog> _log;
         private readonly Lazy<IEventQueue> _queue;
@@ -49,6 +51,9 @@ namespace Exceptionless {
 
             _submissionClient = new Lazy<ISubmissionClient>(() => Configuration.Resolver.GetSubmissionClient());
             _lastReferenceIdManager = new Lazy<ILastReferenceIdManager>(() => Configuration.Resolver.GetLastReferenceIdManager());
+            _defaultServices = DefaultServices.For(Configuration.Resolver);
+            _defaultServices.AddClient();
+            Configuration.AddClient();
             _updateSettingsTimer = new Timer(OnUpdateSettingsAsync, null, GetInitialSettingsDelay(), Configuration.UpdateSettingsWhenIdleInterval ?? TimeSpan.FromMilliseconds(-1));
         }
 
@@ -57,6 +62,9 @@ namespace Exceptionless {
         }
 
         private void OnQueueEventsPosted(object sender, EventsPostedEventArgs args) {
+            if (IsDisposed)
+                return;
+
             var interval = Configuration.UpdateSettingsWhenIdleInterval ?? TimeSpan.FromMilliseconds(-1);
             _updateSettingsTimer.Change(interval, interval);
         }
@@ -68,7 +76,7 @@ namespace Exceptionless {
 
         private bool _isUpdatingSettings;
         private async void OnUpdateSettingsAsync(object state) {
-            if (_isUpdatingSettings || !Configuration.IsValid)
+            if (IsDisposed || _isUpdatingSettings || !Configuration.IsValid)
                 return;
 
             _isUpdatingSettings = true;
@@ -202,6 +210,8 @@ namespace Exceptionless {
 
             _log.Value.FormattedTrace(typeof(ExceptionlessClient), "Submitting event: type={0}{1}", ev.Type, !String.IsNullOrEmpty(ev.ReferenceId) ? " refid=" + ev.ReferenceId : String.Empty);
             _queue.Value.Enqueue(ev);
+            if (IsDisposed)
+                _log.Value.Warn(typeof(ExceptionlessClient), "The client is disposed. The event is queued, but it is only sent if the queue is processed explicitly.");
 
             if (!String.IsNullOrEmpty(ev.ReferenceId)) {
                 _log.Value.FormattedTrace(typeof(ExceptionlessClient), "Setting last reference id: {0}", ev.ReferenceId);
@@ -283,13 +293,91 @@ namespace Exceptionless {
             }
         }
 
+        private int _isDisposed;
+
+        internal bool IsDisposed {
+            get { return Volatile.Read(ref _isDisposed) == 1; }
+        }
+
+        /// <summary>
+        /// How long <see cref="IDisposable.Dispose" /> waits for the queued events to be sent.
+        /// </summary>
+        internal TimeSpan DisposeTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Sends the queued events and then stops all background work. Events that are submitted afterwards are only sent by <see cref="ProcessQueueAsync" />.
+        /// <see cref="Default" /> only sends its queued events and keeps running, because the whole process shares it.
+        /// </summary>
+        /// <remarks>
+        /// Services and plugins that this client shares with other clients are stopped when the last of these clients is disposed.
+        /// A queue instance that was registered by the app is processed, but the app has to dispose it.
+        /// </remarks>
         void IDisposable.Dispose() {
+            var stopwatch = Stopwatch.StartNew();
+
+            // Hosts and logger providers dispose the default client, but the app or the next host can still use it.
+            if (_defaultClient.IsValueCreated && ReferenceEquals(this, _defaultClient.Value)) {
+                FlushQueue(stopwatch);
+                WaitForActivePasses(stopwatch);
+                _log.Value.Flush();
+                return;
+            }
+
+            if (Interlocked.Exchange(ref _isDisposed, 1) == 1)
+                return;
+
             Configuration.Changed -= OnConfigurationChanged;
+            _updateSettingsTimer.Dispose();
+
+            // Plugins can still queue events, like the duplicates that are held back.
+            Configuration.RemoveClient();
+            FlushQueue(stopwatch);
+
+            bool isLastClient = _defaultServices.RemoveClient();
+            WaitForActivePasses(stopwatch);
             if (_queue.IsValueCreated)
                 _queue.Value.EventsPosted -= OnQueueEventsPosted;
 
-            _updateSettingsTimer.Dispose();
+            if (!isLastClient) {
+                _log.Value.Flush();
+                return;
+            }
+
+            try {
+                _defaultServices.SavePendingChanges();
+            } catch (Exception ex) {
+                _log.Value.FormattedError(typeof(ExceptionlessClient), ex, "An error occurred while saving the client data: {0}", ex.Message);
+            }
+
+            _log.Value.Flush();
             Configuration.Resolver.Dispose();
+        }
+
+        private void FlushQueue(Stopwatch stopwatch) {
+            if (!_queue.IsValueCreated && !_defaultServices.IsQueueUsed)
+                return;
+
+            try {
+                // Start on the thread pool, so waiting can't block a submission client that continues on the current synchronization context.
+                if (!Task.Run(ProcessQueueAsync).Wait(GetRemainingDisposeTime(stopwatch)))
+                    _log.Value.Warn(typeof(ExceptionlessClient), "The queued events were not sent before the dispose timeout.");
+            } catch (Exception ex) {
+                _log.Value.FormattedError(typeof(ExceptionlessClient), ex, "An error occurred while sending the queued events: {0}", ex.Message);
+            }
+        }
+
+        private void WaitForActivePasses(Stopwatch stopwatch) {
+            try {
+                if (_queue.IsValueCreated && _queue.Value is DefaultEventQueue queue && !queue.WaitForActivePasses(GetRemainingDisposeTime(stopwatch)))
+                    _log.Value.Warn(typeof(ExceptionlessClient), "Events were still being sent at the dispose timeout.");
+            } catch (Exception ex) {
+                _log.Value.FormattedError(typeof(ExceptionlessClient), ex, "An error occurred while waiting for events to be sent: {0}", ex.Message);
+            }
+        }
+
+        private TimeSpan GetRemainingDisposeTime(Stopwatch stopwatch) {
+            var remaining = DisposeTimeout - stopwatch.Elapsed;
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
 
         #region Default
