@@ -1,7 +1,15 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 
 namespace Exceptionless {
     internal static class CollectionEqualityExtensions {
+        // The dictionaries this thread is currently hashing or comparing, outermost first. Models hash their own Data, so a model
+        // that refers back to itself through its data always reaches a dictionary that is already in here.
+        [ThreadStatic] private static List<object> _hashing;
+        [ThreadStatic] private static int _circularReferences;
+        [ThreadStatic] private static List<object> _comparingSource;
+        [ThreadStatic] private static List<object> _comparingOther;
+
         public static bool CollectionEquals<T>(this IEnumerable<T> source, IEnumerable<T> other) {
             if (source == null && other == null)
                 return true;
@@ -42,6 +50,26 @@ namespace Exceptionless {
             if (source == null || other == null || source.Count != other.Count)
                 return false;
 
+            var comparingSource = _comparingSource ??= new List<object>();
+            var comparingOther = _comparingOther ??= new List<object>();
+
+            // Circular references are equal when both sides refer back to the same level.
+            int sourceIndex = IndexOfReference(comparingSource, source);
+            int otherIndex = IndexOfReference(comparingOther, other);
+            if (sourceIndex >= 0 || otherIndex >= 0)
+                return sourceIndex == otherIndex;
+
+            comparingSource.Add(source);
+            comparingOther.Add(other);
+            try {
+                return EntriesEqual(source, other);
+            } finally {
+                comparingSource.RemoveAt(comparingSource.Count - 1);
+                comparingOther.RemoveAt(comparingOther.Count - 1);
+            }
+        }
+
+        private static bool EntriesEqual<TValue>(IDictionary<string, TValue> source, IDictionary<string, TValue> other) {
             foreach (var key in source.Keys) {
                 var sourceValue = source[key];
 
@@ -99,6 +127,26 @@ namespace Exceptionless {
         /// The hashcode is calculated based on hash of each item regardless of order.
         /// </summary>
         public static int GetCollectionHashCode<TValue>(this IDictionary<string, TValue> source, ISet<string> exclusions = null) {
+            var hashing = _hashing ??= new List<object>();
+            if (IndexOfReference(hashing, source) >= 0) {
+                _circularReferences++;
+                return 0;
+            }
+
+            int circularReferences = _circularReferences;
+            hashing.Add(source);
+            try {
+                int hashCode = GetEntriesHashCode(source, exclusions);
+
+                // Hashes are combined with XOR, so the fields of a model that contains itself would cancel out and
+                // events with different messages would look the same. Only hashes with a circular reference may change here.
+                return circularReferences == _circularReferences ? hashCode : Scramble(hashCode);
+            } finally {
+                hashing.RemoveAt(hashing.Count - 1);
+            }
+        }
+
+        private static int GetEntriesHashCode<TValue>(IDictionary<string, TValue> source, ISet<string> exclusions) {
             string assemblyQualifiedName = typeof(TValue).AssemblyQualifiedName;
             int hashCode = assemblyQualifiedName == null ? 0 : assemblyQualifiedName.GetHashCode();
 
@@ -123,6 +171,24 @@ namespace Exceptionless {
                 }
             }
             return hashCode;
+        }
+
+        private static int Scramble(int hashCode) {
+            unchecked {
+                uint hash = (uint)hashCode;
+                hash = (hash ^ (hash >> 16)) * 0x85ebca6b;
+                hash = (hash ^ (hash >> 13)) * 0xc2b2ae35;
+                return (int)(hash ^ (hash >> 16));
+            }
+        }
+
+        private static int IndexOfReference(List<object> items, object item) {
+            for (int index = 0; index < items.Count; index++) {
+                if (ReferenceEquals(items[index], item))
+                    return index;
+            }
+
+            return -1;
         }
     }
 }
