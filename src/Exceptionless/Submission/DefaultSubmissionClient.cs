@@ -9,6 +9,7 @@ using System.Net.Security;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Configuration;
 using Exceptionless.Dependency;
@@ -45,8 +46,9 @@ namespace Exceptionless.Submission {
                 if (data.Length > 1024 * 4)
                     content = new GzipContent(content);
 
+                // Like PostAsync, call the overload that a custom HttpClient can override.
                 using (var request = CreateRequest(HttpMethod.Post, url, config.ApiKey, content))
-                    response = await _client.Value.SendAsync(request).ConfigureAwait(false);
+                    response = await _client.Value.SendAsync(request, CancellationToken.None).ConfigureAwait(false);
             } catch (Exception ex) {
                 return new SubmissionResponse(500, message: ex.GetMessage(), exception: ex);
             }
@@ -79,8 +81,9 @@ namespace Exceptionless.Submission {
                 if (data.Length > 1024 * 4)
                     content = new GzipContent(content);
 
+                // Like PostAsync, call the overload that a custom HttpClient can override.
                 using (var request = CreateRequest(HttpMethod.Post, url, config.ApiKey, content))
-                    response = await _client.Value.SendAsync(request).ConfigureAwait(false);
+                    response = await _client.Value.SendAsync(request, CancellationToken.None).ConfigureAwait(false);
             } catch (Exception ex) {
                 return new SubmissionResponse(500, message: ex.GetMessage(), exception: ex);
             }

@@ -80,6 +80,23 @@ namespace Exceptionless.Tests.Submission {
             Assert.Throws<ObjectDisposedException>(() => handler.Requests.Single().Message.Method = HttpMethod.Head);
         }
 
+        [Theory]
+        [InlineData("events")]
+        [InlineData("description")]
+        public async Task SendAsync_PostWithCustomHttpClient_CallsOverriddenSendAsync(string operation) {
+            // Arrange
+            var config = CreateConfig();
+            var handler = new RecordingHandler();
+            using var client = new TestSubmissionClient(config, handler, createHttpClient: h => new TenantHttpClient(h));
+
+            // Act
+            await SendAsync(operation, client, config);
+
+            // Assert
+            var request = Assert.Single(handler.Requests);
+            Assert.Equal("tenant-1", Assert.Single(request.Message.Headers.GetValues("X-Tenant")));
+        }
+
 #if NETSTANDARD
         [Theory]
         [InlineData("events")]
@@ -279,18 +296,29 @@ namespace Exceptionless.Tests.Submission {
         private sealed class TestSubmissionClient : DefaultSubmissionClient {
             private readonly HttpMessageHandler _handler;
             private readonly Action<HttpClient> _configure;
+            private readonly Func<HttpMessageHandler, HttpClient> _createHttpClient;
 
-            public TestSubmissionClient(ExceptionlessConfiguration config, HttpMessageHandler handler, Action<HttpClient> configure = null) : base(config) {
+            public TestSubmissionClient(ExceptionlessConfiguration config, HttpMessageHandler handler, Action<HttpClient> configure = null, Func<HttpMessageHandler, HttpClient> createHttpClient = null) : base(config) {
                 _handler = handler;
                 _configure = configure;
+                _createHttpClient = createHttpClient ?? (h => new HttpClient(h));
             }
 
             public HttpClient HttpClient { get; private set; }
 
             protected override HttpClient CreateHttpClient(ExceptionlessConfiguration config) {
-                HttpClient = new HttpClient(_handler);
+                HttpClient = _createHttpClient(_handler);
                 _configure?.Invoke(HttpClient);
                 return HttpClient;
+            }
+        }
+
+        private sealed class TenantHttpClient : HttpClient {
+            public TenantHttpClient(HttpMessageHandler handler) : base(handler) {}
+
+            public override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+                request.Headers.Add("X-Tenant", "tenant-1");
+                return base.SendAsync(request, cancellationToken);
             }
         }
 
