@@ -66,7 +66,7 @@ namespace Exceptionless.MessagePack {
         }
 
         public DataDictionary? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options) {
-            if (reader.IsNil)
+            if (reader.TryReadNil())
                 return null;
             
             var len = reader.ReadMapHeader();
@@ -130,7 +130,8 @@ namespace Exceptionless.MessagePack {
                             break;
                         }
 #if NETSTANDARD
-                    case "ProcessArchitecture": {
+                    // Older versions stored the enum as an integer; it is now a string and handled by the default case.
+                    case "ProcessArchitecture" when reader.NextMessagePackType == MessagePackType.Integer: {
                         var value = reader.ReadInt32();
                         dic.Add(key, (System.Runtime.InteropServices.Architecture)value);
                         break;
