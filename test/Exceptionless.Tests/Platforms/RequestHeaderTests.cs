@@ -57,14 +57,19 @@ namespace Exceptionless.Tests.Platforms {
 #else
         [Theory]
         [MemberData(nameof(HeaderNames))]
-        public void AspNetCore_IgnoresSensitiveHeadersRegardlessOfCase(string authorization, string cookie, string proxyAuthorization) {
+        public void AspNetCoreGetRequestInfo_WithAnyHeaderCasing_OmitsSensitiveHeaders(string authorization, string cookie, string proxyAuthorization) {
+            // Arrange
             var context = new DefaultHttpContext();
             context.Request.Headers[authorization] = "Bearer secret";
             context.Request.Headers[cookie] = "session=secret";
             context.Request.Headers[proxyAuthorization] = "Basic c2VjcmV0";
             context.Request.Headers["X-Trace-Id"] = "trace-id";
 
-            AssertOnlyTraceHeader(context.GetRequestInfo(_config));
+            // Act
+            var info = context.GetRequestInfo(_config);
+
+            // Assert
+            AssertOnlyTraceHeader(info);
         }
 #endif
 
