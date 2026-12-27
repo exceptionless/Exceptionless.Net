@@ -435,14 +435,61 @@ namespace Exceptionless.Tests.Plugins {
             var exception = Assert.Throws<TypeInitializationException>(() => FailingStaticConstructor.GetValue());
             var expected = new System.Diagnostics.StackTrace(exception.InnerException, false).GetFrames();
 
+            string stackTrace = exception.StackTrace;
+
             // Act
             var error = exception.ToErrorModel(client);
+            var secondError = exception.ToErrorModel(client);
 
             // Assert
             Assert.Equal(2, expected.Length);
             Assert.NotEmpty(error.StackTrace);
+            Assert.Equal(error.StackTrace.Count, secondError.StackTrace.Count);
+            Assert.Equal(stackTrace, exception.StackTrace);
             Assert.Equal("real cause", error.Inner.Message);
             Assert.Equal(expected.Select(f => f.GetMethod().Name), error.Inner.StackTrace.Select(f => f.Name));
+        }
+
+        private static class FailingStaticConstructorForSimpleError {
+            private static readonly Func<int> _factory = () => throw new InvalidOperationException("real cause");
+            private static readonly int _value = _factory();
+
+            public static int GetValue() => _value;
+        }
+
+        [Fact]
+        public void ToSimpleErrorModel_LambdaFailsInStaticConstructor_PreservesOuterStackTrace() {
+            // Arrange
+            var client = CreateClient();
+            var exception = Assert.Throws<TypeInitializationException>(() => FailingStaticConstructorForSimpleError.GetValue());
+
+            // Act
+            var error = exception.ToSimpleErrorModel(client);
+
+            // Assert
+            Assert.Contains(nameof(ToSimpleErrorModel_LambdaFailsInStaticConstructor_PreservesOuterStackTrace), error.StackTrace);
+            Assert.Contains(nameof(FailingStaticConstructorForSimpleError), error.Inner.StackTrace);
+            Assert.Equal(error.StackTrace, exception.StackTrace);
+        }
+
+        private static class FailingStaticConstructorForInnerException {
+            private static readonly Func<int> _factory = () => throw new InvalidOperationException("real cause");
+            private static readonly int _value = _factory();
+
+            public static int GetValue() => _value;
+        }
+
+        [Fact]
+        public void EnhancedStackTrace_OnlyInnerExceptionOfFailedStaticConstructor_KeepsLambdaName() {
+            // Arrange
+            var exception = Assert.Throws<TypeInitializationException>(() => FailingStaticConstructorForInnerException.GetValue());
+
+            // Act
+            var trace = new System.Diagnostics.EnhancedStackTrace(exception.InnerException);
+
+            // Assert
+            Assert.Equal(2, trace.FrameCount);
+            Assert.EndsWith("+() => { }", trace.GetFrame(0).ToString());
         }
 
         private sealed class StubStackTrace : System.Diagnostics.StackTrace {

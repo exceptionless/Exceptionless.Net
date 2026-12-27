@@ -28,6 +28,18 @@ namespace System.Diagnostics
                 return new List<EnhancedStackFrame>();
             }
 
+            // CUSTOM: Reading a static field of a failed type rethrows this same exception, which erases its stack trace.
+            // The inner exception escaped the static constructor, so that is its last frame.
+            if (exception is TypeInitializationException { InnerException: { } inner })
+            {
+                var innerTrace = new StackTrace(inner, false);
+                if (innerTrace.FrameCount > 0 &&
+                    innerTrace.GetFrame(innerTrace.FrameCount - 1)?.GetMethod() is ConstructorInfo { IsStatic: true, DeclaringType: { } failedType })
+                {
+                    FailedTypes.GetValue(failedType, _ => new object());
+                }
+            }
+
             var needFileInfo = true;
             var stackTrace = new StackTrace(exception, needFileInfo);
 
@@ -100,6 +112,9 @@ namespace System.Diagnostics
 
             return frames;
         }
+
+        // CUSTOM: Types whose static constructor failed. Weak keys allow collectible contexts to unload.
+        private static readonly ConditionalWeakTable<Type, object> FailedTypes = new();
 
         // CUSTOM: A method that can't be resolved keeps its raw name, so it doesn't drop the other frames.
         public static ResolvedMethod GetMethodDisplayString(MethodBase originMethod)
@@ -178,7 +193,7 @@ namespace System.Diagnostics
                         {
                             // TODO: diagnose type's generic type arguments from frame's "this" or something
                         }
-                        else
+                        else if (!FailedTypes.TryGetValue(type, out _)) // CUSTOM: See GetFrames.
                         {
                             var fields = type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                             foreach (var field in fields)
