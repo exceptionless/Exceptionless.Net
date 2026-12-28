@@ -13,6 +13,7 @@ using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Serializer;
 using Exceptionless.Submission;
+using Moq;
 using Xunit;
 
 namespace Exceptionless.Tests.Submission {
@@ -57,8 +58,8 @@ namespace Exceptionless.Tests.Submission {
 
             // Assert
             Assert.Equal(2, handler.Requests.Count);
-            Assert.Equal("Bearer " + ApiKey, handler.Requests.Single(r => r.Uri.Host == "first.localhost").Authorization);
-            Assert.Equal("Bearer " + OtherApiKey, handler.Requests.Single(r => r.Uri.Host == "second.localhost").Authorization);
+            Assert.Equal("Bearer " + ApiKey, handler.Requests.Single(r => String.Equals(r.Uri.Host, "first.localhost")).Authorization);
+            Assert.Equal("Bearer " + OtherApiKey, handler.Requests.Single(r => String.Equals(r.Uri.Host, "second.localhost")).Authorization);
         }
 
         [Theory]
@@ -220,9 +221,11 @@ namespace Exceptionless.Tests.Submission {
             var handler = new RecordingHandler();
             using var client = new TestSubmissionClient(config, handler);
             var events = new[] { new Event { Message = "test" } };
+            var serializer = new Mock<IJsonSerializer>(MockBehavior.Strict);
+            serializer.Setup(s => s.Serialize(It.IsAny<object>(), It.IsAny<string[]>(), It.IsAny<int>(), It.IsAny<bool>())).Throws(new InvalidOperationException("Serializer failed"));
 
             // Act
-            var exception = await Record.ExceptionAsync(async () => await client.PostEventsAsync(events, config, new ThrowingSerializer()));
+            var exception = await Record.ExceptionAsync(async () => await client.PostEventsAsync(events, config, serializer.Object));
 
             // Assert
             Assert.IsType<InvalidOperationException>(exception);
@@ -236,9 +239,11 @@ namespace Exceptionless.Tests.Submission {
             var handler = new RecordingHandler();
             using var client = new TestSubmissionClient(config, handler);
             var description = new UserDescription("user@example.com", "Steps to reproduce");
+            var serializer = new Mock<IJsonSerializer>(MockBehavior.Strict);
+            serializer.Setup(s => s.Serialize(It.IsAny<object>(), It.IsAny<string[]>(), It.IsAny<int>(), It.IsAny<bool>())).Throws(new InvalidOperationException("Serializer failed"));
 
             // Act
-            var exception = await Record.ExceptionAsync(async () => await client.PostUserDescriptionAsync("ref-123", description, config, new ThrowingSerializer()));
+            var exception = await Record.ExceptionAsync(async () => await client.PostUserDescriptionAsync("ref-123", description, config, serializer.Object));
 
             // Assert
             Assert.IsType<InvalidOperationException>(exception);
@@ -252,9 +257,11 @@ namespace Exceptionless.Tests.Submission {
             var handler = new RecordingHandler();
             using var client = new TestSubmissionClient(config, handler);
             var description = new UserDescription("user@example.com", "Steps to reproduce");
+            var serializer = new Mock<IJsonSerializer>(MockBehavior.Strict);
+            serializer.Setup(s => s.Serialize(It.IsAny<object>(), It.IsAny<string[]>(), It.IsAny<int>(), It.IsAny<bool>())).Returns("{\"custom\":true}");
 
             // Act
-            var response = await client.PostUserDescriptionAsync("ref-123", description, config, new FixedSerializer("{\"custom\":true}"));
+            var response = await client.PostUserDescriptionAsync("ref-123", description, config, serializer.Object);
 
             // Assert
             Assert.True(response.Success);
@@ -392,32 +399,6 @@ namespace Exceptionless.Tests.Submission {
 
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
                 throw _exception;
-            }
-        }
-
-        private sealed class ThrowingSerializer : IJsonSerializer {
-            public string Serialize(object model, string[] exclusions = null, int maxDepth = 10, bool continueOnSerializationError = true) {
-                throw new InvalidOperationException("Serializer failed");
-            }
-
-            public object Deserialize(string json, Type type) {
-                throw new InvalidOperationException("Serializer failed");
-            }
-        }
-
-        private sealed class FixedSerializer : IJsonSerializer {
-            private readonly string _json;
-
-            public FixedSerializer(string json) {
-                _json = json;
-            }
-
-            public string Serialize(object model, string[] exclusions = null, int maxDepth = 10, bool continueOnSerializationError = true) {
-                return _json;
-            }
-
-            public object Deserialize(string json, Type type) {
-                throw new NotSupportedException();
             }
         }
     }
