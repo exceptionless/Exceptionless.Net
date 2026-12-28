@@ -130,7 +130,7 @@ namespace Exceptionless.MessagePack {
                             break;
                         }
                     // Older versions stored the enum as an integer; it is now a string and handled by the default case.
-                    case "ProcessArchitecture" when reader.NextMessagePackType == MessagePackType.Integer: {
+                    case "ProcessArchitecture" when reader.NextMessagePackType is MessagePackType.Integer: {
                         var value = reader.ReadInt32();
                         dic.Add(key, (System.Runtime.InteropServices.Architecture)value);
                         break;
