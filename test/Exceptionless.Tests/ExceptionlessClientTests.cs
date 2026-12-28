@@ -163,6 +163,21 @@ namespace Exceptionless.Tests {
         }
 
         [Fact]
+        public async Task ProcessQueueAsync_WhenQueueFaults_LogsInsteadOfThrowing() {
+            // Arrange
+            var log = new InMemoryExceptionlessLog { MinimumLogLevel = LogLevel.Error };
+            using var client = CreateClient();
+            client.Configuration.UseLogger(log);
+            client.Configuration.Resolver.Register<IEventQueue>(new FaultedEventQueue());
+
+            // Act
+            await client.ProcessQueueAsync();
+
+            // Assert
+            Assert.Single(log.GetLogEntries());
+        }
+
+        [Fact]
         public void Submit_WhenLogCannotBeCreated_DoesNotThrow() {
             // Arrange
             using var client = CreateClient();
@@ -173,6 +188,14 @@ namespace Exceptionless.Tests {
 
             // Assert
             Assert.Equal("reference", client.GetLastReferenceId());
+        }
+
+        private class FaultedEventQueue : IEventQueue {
+            public event EventHandler<EventsPostedEventArgs> EventsPosted { add { } remove { } }
+            public void Enqueue(Event ev) { }
+            public Task ProcessAsync() => Task.FromException(new InvalidOperationException("queue"));
+            public void SuspendProcessing(TimeSpan? duration = null, bool discardFutureQueuedItems = false, bool clearQueue = false) { }
+            public void Dispose() { }
         }
 
         private class Person {
