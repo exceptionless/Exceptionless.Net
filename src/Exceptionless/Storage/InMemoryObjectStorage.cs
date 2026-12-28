@@ -143,7 +143,7 @@ namespace Exceptionless.Storage {
         }
 
         private static bool IsWildcardMatch(string input, string pattern) {
-            if (pattern == "*")
+            if (String.Equals(pattern, "*"))
                 return true;
 
             int inputIndex = 0;
@@ -152,13 +152,13 @@ namespace Exceptionless.Storage {
             int matchIndex = 0;
 
             while (inputIndex < input.Length) {
-                if (patternIndex < pattern.Length && pattern[patternIndex] == '*') {
+                if (patternIndex < pattern.Length && pattern[patternIndex] is '*') {
                     starIndex = patternIndex++;
                     matchIndex = inputIndex;
                 } else if (patternIndex < pattern.Length && input[inputIndex] == pattern[patternIndex]) {
                     inputIndex++;
                     patternIndex++;
-                } else if (starIndex != -1) {
+                } else if (starIndex is not -1) {
                     patternIndex = starIndex + 1;
                     inputIndex = ++matchIndex;
                 } else {
@@ -166,7 +166,7 @@ namespace Exceptionless.Storage {
                 }
             }
 
-            while (patternIndex < pattern.Length && pattern[patternIndex] == '*')
+            while (patternIndex < pattern.Length && pattern[patternIndex] is '*')
                 patternIndex++;
 
             return patternIndex == pattern.Length;

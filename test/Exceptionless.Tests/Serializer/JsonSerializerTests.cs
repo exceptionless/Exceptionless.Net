@@ -594,6 +594,7 @@ namespace Exceptionless.Tests.Serializer {
 
         [Fact]
         public void Serialize_ConcurrentlyWithDifferentExclusionsAndMaxDepth_ShouldIsolateOptions() {
+            // Arrange
             var serializer = GetSerializer();
             var data = new NestedModel {
                 Number = 1,
@@ -608,6 +609,7 @@ namespace Exceptionless.Tests.Serializer {
                 }
             };
 
+            // Act & Assert
             Parallel.For(0, 200, i => {
                 if (i % 3 == 0) {
                     string json = serializer.Serialize(data, new[] { nameof(NestedModel.Number) }, maxDepth: 2);
@@ -624,10 +626,14 @@ namespace Exceptionless.Tests.Serializer {
 
         [Fact]
         public void Serialize_ThrowingProperty_ShouldRespectContinueOnSerializationError() {
+            // Arrange
             var serializer = GetSerializer();
             var model = new ThrowingModel { Safe = "ok" };
 
+            // Act
             string json = serializer.Serialize(model, continueOnSerializationError: true);
+
+            // Assert
             Assert.Equal("{\"Safe\":\"ok\"}", json);
 
             Assert.ThrowsAny<Exception>(() => serializer.Serialize(model, continueOnSerializationError: false));
@@ -635,6 +641,7 @@ namespace Exceptionless.Tests.Serializer {
 
         [Fact]
         public void StorageSerializer_StreamRoundTrip_ShouldPreserveUtf8AndLeaveStreamOpen() {
+            // Arrange
             var serializer = new DefaultJsonSerializer();
             var ev = new Event {
                 Type = Event.KnownTypes.Log,
@@ -644,12 +651,19 @@ namespace Exceptionless.Tests.Serializer {
             };
 
             using var stream = new MemoryStream();
+
+            // Act
             serializer.Serialize(ev, stream);
+
+            // Assert
             Assert.True(stream.CanRead);
             Assert.True(stream.Length > 0);
 
+            // Act
             stream.Position = 0;
             var roundTripped = serializer.Deserialize<Event>(stream);
+
+            // Assert
             Assert.True(stream.CanRead);
             Assert.NotNull(roundTripped);
             Assert.Equal(ev.Type, roundTripped.Type);
@@ -657,18 +671,23 @@ namespace Exceptionless.Tests.Serializer {
             Assert.Equal(ev.Source, roundTripped.Source);
             Assert.Equal(ev.ReferenceId, roundTripped.ReferenceId);
 
+            // Act
             using var emptyStream = new MemoryStream();
             serializer.Serialize<Event>(null, emptyStream);
+
+            // Assert
             Assert.Equal(0, emptyStream.Length);
             Assert.Null(serializer.Deserialize<Event>(emptyStream));
         }
 
         [Fact]
-        public void StorageSerializer_WriteFailureShouldPropagate() {
+        public void Serialize_StreamWriteFails_ThrowsIOException() {
+            // Arrange
             var serializer = new DefaultJsonSerializer();
             using var stream = new FailFirstWriteStream();
             var ev = new Event { Message = new string('x', 4096) };
 
+            // Act & Assert
             Assert.Throws<IOException>(() => serializer.Serialize(ev, stream));
         }
 
@@ -687,14 +706,18 @@ namespace Exceptionless.Tests.Serializer {
 
         [Fact]
         public void StorageSerializer_SubclassOverrides_ShouldHonorOverriddenSerializeAndDeserialize() {
+            // Arrange
             var serializer = new TrackingStorageJsonSerializer();
             var ev = new Event { Type = Event.KnownTypes.Log, Message = "Override" };
 
             using var stream = new MemoryStream();
+
+            // Act
             serializer.Serialize(ev, stream);
             stream.Position = 0;
             var result = serializer.Deserialize<Event>(stream);
 
+            // Assert
             Assert.Equal(1, serializer.SerializeCalls);
             Assert.Equal(1, serializer.DeserializeCalls);
             Assert.NotNull(result);

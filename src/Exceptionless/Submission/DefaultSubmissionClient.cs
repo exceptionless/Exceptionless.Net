@@ -357,7 +357,7 @@ namespace Exceptionless.Submission {
             }
 
             public override void Write(byte[] buffer, int offset, int count) {
-                if (count == 0)
+                if (count is 0)
                     return;
 
                 if (_gzipStream != null) {

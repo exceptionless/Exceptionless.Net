@@ -26,6 +26,7 @@ namespace Exceptionless.Tests.Submission {
 
         [Fact]
         public async Task PostEventsAsync_SmallPayload_SendsUncompressedJsonWithAuthHeader() {
+            // Arrange
             var config = CreateConfig();
             var handler = new CapturingHttpMessageHandler();
             using var client = new TestSubmissionClient(config, handler);
@@ -34,8 +35,10 @@ namespace Exceptionless.Tests.Submission {
                 new Event { Type = Event.KnownTypes.Log, Message = "Small payload", Date = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero) }
             };
 
+            // Act
             var response = await client.PostEventsAsync(events, config, serializer);
 
+            // Assert
             Assert.True(response.Success);
             Assert.Equal("http://localhost:5000/api/v2/events", handler.LastRequestUri?.ToString());
             Assert.Equal("Bearer", handler.LastAuthorizationScheme);
@@ -48,6 +51,7 @@ namespace Exceptionless.Tests.Submission {
 
         [Fact]
         public async Task PostEventsAsync_LargePayload_SendsGzippedJsonMatchingSerializedOutput() {
+            // Arrange
             var config = CreateConfig();
             var handler = new CapturingHttpMessageHandler();
             using var client = new TestSubmissionClient(config, handler);
@@ -59,8 +63,10 @@ namespace Exceptionless.Tests.Submission {
                 Date = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero)
             }).ToList();
 
+            // Act
             var response = await client.PostEventsAsync(events, config, serializer);
 
+            // Assert
             Assert.True(response.Success);
             Assert.Equal("application/json", handler.LastContentType);
             Assert.Equal("utf-8", handler.LastContentCharSet);
@@ -82,29 +88,35 @@ namespace Exceptionless.Tests.Submission {
 
         [Fact]
         public async Task PostEventsAsync_CustomSerializerSubclass_UsesOverriddenSerialize() {
+            // Arrange
             var config = CreateConfig();
             var handler = new CapturingHttpMessageHandler();
             using var client = new TestSubmissionClient(config, handler);
             var serializer = new TrackingJsonSerializer();
             var events = new[] { new Event { Type = Event.KnownTypes.Log, Message = "Custom" } };
 
+            // Act
             var response = await client.PostEventsAsync(events, config, serializer);
 
+            // Assert
             Assert.True(response.Success);
             Assert.Equal(1, serializer.SerializeCallCount);
             Assert.Equal("[{\"custom\":true}]", Encoding.UTF8.GetString(handler.LastBody));
         }
 
         [Fact]
-        public async Task PostUserDescriptionAsync_SendsJsonWithAuthHeader() {
+        public async Task PostUserDescriptionAsync_ValidDescription_SendsJsonWithAuthHeader() {
+            // Arrange
             var config = CreateConfig();
             var handler = new CapturingHttpMessageHandler();
             using var client = new TestSubmissionClient(config, handler);
             var serializer = new DefaultJsonSerializer();
             var description = new Exceptionless.Models.Data.UserDescription("user@example.com", "Steps to reproduce");
 
+            // Act
             var response = await client.PostUserDescriptionAsync("ref-123", description, config, serializer);
 
+            // Assert
             Assert.True(response.Success);
             Assert.Equal("http://localhost:5000/api/v2/events/by-ref/ref-123/user-description", handler.LastRequestUri?.ToString());
             Assert.Equal("Bearer", handler.LastAuthorizationScheme);
@@ -114,6 +126,7 @@ namespace Exceptionless.Tests.Submission {
 
         [Fact]
         public async Task PostEventsAsync_InvalidUnicode_PreservesOtherEvents() {
+            // Arrange
             var config = CreateConfig();
             var handler = new CapturingHttpMessageHandler();
             using var client = new TestSubmissionClient(config, handler);
@@ -123,14 +136,17 @@ namespace Exceptionless.Tests.Submission {
                 new Event { Message = "Perfectly valid event" }
             };
 
+            // Act
             var response = await client.PostEventsAsync(events, config, serializer);
 
+            // Assert
             Assert.True(response.Success);
             Assert.Equal(Encoding.UTF8.GetBytes(serializer.Serialize(events)), handler.LastBody);
         }
 
         [Fact]
         public async Task PostUserDescriptionAsync_StandaloneSerializer_UsesExactPayload() {
+            // Arrange
             var config = CreateConfig();
             var handler = new CapturingHttpMessageHandler();
             using var client = new TestSubmissionClient(config, handler);
@@ -139,8 +155,10 @@ namespace Exceptionless.Tests.Submission {
             const string payload = "{\"standalone\":true}";
             serializer.Setup(s => s.Serialize(description, null, 10, true)).Returns(payload);
 
+            // Act
             var response = await client.PostUserDescriptionAsync("ref-123", description, config, serializer.Object);
 
+            // Assert
             Assert.True(response.Success);
             Assert.Equal(Encoding.UTF8.GetBytes(payload), handler.LastBody);
             serializer.Verify(s => s.Serialize(description, null, 10, true), Moq.Times.Once);
@@ -156,7 +174,8 @@ namespace Exceptionless.Tests.Submission {
         [InlineData("settings", true)]
         [InlineData("heartbeat", false)]
         [InlineData("heartbeat", true)]
-        public async Task Requests_PreserveConfiguredHttpVersionAndPolicy(string operation, bool http2) {
+        public async Task Requests_WithConfiguredHttpVersionAndPolicy_PreserveBoth(string operation, bool http2) {
+            // Arrange
             var config = CreateConfig();
             var handler = new CapturingHttpMessageHandler();
             Version version = http2 ? HttpVersion.Version20 : HttpVersion.Version11;
@@ -166,6 +185,7 @@ namespace Exceptionless.Tests.Submission {
             });
             var serializer = new DefaultJsonSerializer();
 
+            // Act
             switch (operation) {
                 case "events":
                     await client.PostEventsAsync(new[] { new Event { Message = "test" } }, config, serializer);
@@ -181,6 +201,7 @@ namespace Exceptionless.Tests.Submission {
                     break;
             }
 
+            // Assert
             Assert.NotNull(handler.LastRequestUri);
             Assert.Equal(version, handler.LastVersion);
             Assert.Equal(HttpVersionPolicy.RequestVersionExact, handler.LastVersionPolicy);
@@ -188,7 +209,8 @@ namespace Exceptionless.Tests.Submission {
 #endif
 
         [Fact]
-        public async Task ConcurrentRequests_KeepAuthorizationOnTheRequest() {
+        public async Task Requests_SentConcurrentlyWithDifferentKeys_KeepAuthorizationOnTheRequest() {
+            // Arrange
             var firstConfig = CreateConfig();
             var secondConfig = CreateConfig();
             secondConfig.ApiKey = "SecondSyntheticApiKeyForTests123456789";
@@ -197,6 +219,7 @@ namespace Exceptionless.Tests.Submission {
             using var client = new TestSubmissionClient(firstConfig, handler, value => http = value);
             var serializer = new DefaultJsonSerializer();
 
+            // Act
             Task first = client.PostEventsAsync(new[] { new Event { Message = "first" } }, firstConfig, serializer);
             Task second = client.SendHeartbeatAsync("session-123", false, secondConfig);
             try {
@@ -207,6 +230,7 @@ namespace Exceptionless.Tests.Submission {
                 await Task.WhenAll(first, second);
             }
 
+            // Assert
             Assert.Equal(firstConfig.ApiKey, handler.EventsAuthorization);
             Assert.Equal(secondConfig.ApiKey, handler.HeartbeatAuthorization);
         }
@@ -219,7 +243,7 @@ namespace Exceptionless.Tests.Submission {
             public string HeartbeatAuthorization { get; private set; }
 
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
-                if (Interlocked.Increment(ref _arrived) == 2)
+                if (Interlocked.Increment(ref _arrived) is 2)
                     BothArrived.TrySetResult(true);
 
                 await Release.Task;
