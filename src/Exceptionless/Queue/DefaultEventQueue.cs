@@ -50,7 +50,7 @@ namespace Exceptionless.Queue {
                 return;
             }
 
-            bool isOnlyPass = Interlocked.Increment(ref _activePasses) == 1;
+            bool isOnlyPass = Interlocked.Increment(ref _activePasses) is 1;
             try {
                 _log.Trace(typeof(DefaultEventQueue), "Processing queue...");
                 string queueName = _config.GetQueueName();
