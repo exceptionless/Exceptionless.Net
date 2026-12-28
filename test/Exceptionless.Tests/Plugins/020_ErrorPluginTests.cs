@@ -473,6 +473,22 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
+        public void ToErrorModel_WhenExceptionHidesHResult_UsesItsValue() {
+            // Arrange
+            var client = CreateClient();
+
+            // Act
+            var error = new ExceptionWithHiddenHResult().ToErrorModel(client);
+
+            // Assert
+            Assert.Equal("42", error.Code);
+        }
+
+        private class ExceptionWithHiddenHResult : Exception {
+            public new int HResult => 42;
+        }
+
+        [Fact]
         public void CanHandleExceptionWithOverriddenStackTrace() {
             var client = CreateClient();
             var plugin = new ErrorPlugin();

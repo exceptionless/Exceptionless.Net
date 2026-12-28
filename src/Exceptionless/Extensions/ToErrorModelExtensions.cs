@@ -47,8 +47,7 @@ namespace Exceptionless {
 
             var error = new Error {
                 Message = exception.GetMessage(typeName),
-                Type = typeName,
-                Code = exception.HResult.ToString()
+                Type = typeName
             };
 
             if (!isInner && client.Configuration.IncludeModules) {
@@ -57,6 +56,14 @@ namespace Exceptionless {
             }
 
             error.PopulateStackTrace(moduleAssemblies, exception, log);
+
+            try {
+                // An exception can hide HResult with its own property. Trimming can remove the property, so fall back to the base value.
+                PropertyInfo info = type.GetProperty(nameof(Exception.HResult), BindingFlags.Public | BindingFlags.Instance);
+                error.Code = info is not null ? info.GetValue(exception, null).ToString() : exception.HResult.ToString();
+            } catch (Exception ex) {
+                log.Error(typeof(ExceptionlessClient), ex, $"Error populating HResult Code: {ex.Message}");
+            }
 
 #if NET45
             try {
