@@ -74,6 +74,7 @@ namespace Exceptionless.Log4net {
                     return false;
 
                 // Processing also completes when the server is unavailable or when another run is still uploading.
+                // GetQueueFiles can't be used here because it skips the files that are locked by an upload.
                 string queueFiles = Path.Combine(client.Configuration.GetQueueName(), "q", "*");
                 return !client.Configuration.Resolver.GetFileStorage().GetObjectList(queueFiles, 1).Any();
             } catch (Exception ex) {

@@ -51,6 +51,7 @@ namespace Exceptionless.Log4net {
         protected override void OnClose() {
             base.OnClose();
 
+            // The appender is closing either way, so the result doesn't matter here.
             _client.TryProcessQueue(CloseTimeout, ErrorHandler);
             if (_ownsClient)
                 ((IDisposable)_client).Dispose();

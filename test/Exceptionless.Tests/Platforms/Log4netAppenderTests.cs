@@ -17,11 +17,12 @@ namespace Exceptionless.Tests.Platforms {
     public class Log4netAppenderTests {
         private const string ApiKey = "LhhP1C9gijpSKCslHHCvwdSIz298twx271nTest";
 
-        [Fact]
-        public void ExceptionlessAppender_Flush_SendsQueuedEvents() {
+        [Theory]
+        [InlineData(typeof(ExceptionlessAppender))]
+        [InlineData(typeof(BufferingExceptionlessAppender))]
+        public void Flush_WithQueuedEvents_SendsThemAndReturnsTrue(Type appenderType) {
             // Arrange
-            var appender = new ExceptionlessAppender { ApiKey = ApiKey };
-            appender.ActivateOptions();
+            var appender = CreateAppender(appenderType);
             var submissionClient = UseInMemorySubmissionClient(appender);
 
             appender.DoAppend(CreateLoggingEvent());
@@ -151,6 +152,29 @@ namespace Exceptionless.Tests.Platforms {
             appender.Close();
         }
 
+        [Theory]
+        [InlineData(typeof(ExceptionlessAppender), true)]
+        [InlineData(typeof(ExceptionlessAppender), false)]
+        [InlineData(typeof(BufferingExceptionlessAppender), true)]
+        [InlineData(typeof(BufferingExceptionlessAppender), false)]
+        public void Close_WithOwnedOrSharedClient_DisposesOnlyOwnedClient(Type appenderType, bool ownsClient) {
+            // Arrange
+            var appender = (AppenderSkeleton)Activator.CreateInstance(appenderType)!;
+            if (ownsClient)
+                appenderType.GetProperty(nameof(ExceptionlessAppender.ApiKey))!.SetValue(appender, ApiKey);
+
+            appender.ActivateOptions();
+            var resolver = new DisposeTrackingResolver();
+            var client = new ExceptionlessClient(new ExceptionlessConfiguration(resolver) { ApiKey = ApiKey });
+            appenderType.GetField("_client", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(appender, client);
+
+            // Act
+            appender.Close();
+
+            // Assert
+            Assert.Equal(ownsClient, resolver.IsDisposed);
+        }
+
         private static AppenderSkeleton CreateAppender(Type appenderType) {
             var appender = (AppenderSkeleton)Activator.CreateInstance(appenderType)!;
             appenderType.GetProperty(nameof(ExceptionlessAppender.ApiKey))!.SetValue(appender, ApiKey);
@@ -176,6 +200,27 @@ namespace Exceptionless.Tests.Platforms {
 
         private static LoggingEvent CreateLoggingEvent(string message = "test message") {
             return new LoggingEvent(typeof(Log4netAppenderTests), null, "Test", Level.Error, message, null);
+        }
+
+        private class DisposeTrackingResolver : IDependencyResolver {
+            private readonly IDependencyResolver _inner = new DefaultDependencyResolver();
+
+            public DisposeTrackingResolver() {
+                DependencyResolver.RegisterDefaultServices(this);
+            }
+
+            public bool IsDisposed { get; private set; }
+
+            public object Resolve(Type serviceType) => _inner.Resolve(serviceType);
+
+            public void Register(Type serviceType, Type concreteType) => _inner.Register(serviceType, concreteType);
+
+            public void Register(Type serviceType, Func<object> activator) => _inner.Register(serviceType, activator);
+
+            public void Dispose() {
+                IsDisposed = true;
+                _inner.Dispose();
+            }
         }
 
         private class UnresponsiveSubmissionClient : ISubmissionClient {
