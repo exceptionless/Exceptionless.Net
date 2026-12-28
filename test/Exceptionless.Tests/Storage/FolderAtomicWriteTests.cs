@@ -89,7 +89,7 @@ namespace Exceptionless.Tests.Storage {
         }
 
         [Fact]
-        public void Enqueue_PublishesOneCompleteQueueFile() {
+        public void Enqueue_WhenSerializationSucceeds_PublishesOneCompleteQueueFile() {
             // Arrange
             string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
