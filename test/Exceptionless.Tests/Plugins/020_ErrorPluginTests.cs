@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 #endif
 using System.Security;
+using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Dependency;
 using Exceptionless.Extensions;
@@ -480,16 +481,69 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
-        public void EnhancedStackTrace_OnlyInnerExceptionOfFailedStaticConstructor_KeepsLambdaName() {
+        public void EnhancedStackTrace_OnlyInnerExceptionOfFailedStaticConstructor_PreservesOuterStackTrace() {
             // Arrange
             var exception = Assert.Throws<TypeInitializationException>(() => FailingStaticConstructorForInnerException.GetValue());
+            string stackTrace = exception.StackTrace;
 
             // Act
             var trace = new System.Diagnostics.EnhancedStackTrace(exception.InnerException);
 
             // Assert
             Assert.Equal(2, trace.FrameCount);
-            Assert.EndsWith("+() => { }", trace.GetFrame(0).ToString());
+            Assert.EndsWith("FailingStaticConstructorForInnerException._factory()", trace.GetFrame(0).ToString());
+            Assert.Equal(stackTrace, exception.StackTrace);
+        }
+
+        private static class StaticConstructorWaitingForReport {
+            public static readonly object Field = new();
+
+            static StaticConstructorWaitingForReport() {
+                var thread = new Thread(() => {
+                    try {
+                        throw new InvalidOperationException("background");
+                    } catch (InvalidOperationException ex) {
+                        StaticConstructorReport.Trace = new System.Diagnostics.EnhancedStackTrace(ex);
+                    }
+                }) { IsBackground = true };
+
+                thread.Start();
+                StaticConstructorReport.IsFinished = thread.Join(TimeSpan.FromSeconds(30));
+            }
+
+            public static void Initialize() { }
+        }
+
+        private static class StaticConstructorReport {
+            public static System.Diagnostics.EnhancedStackTrace Trace;
+            public static bool IsFinished;
+        }
+
+        [Fact]
+        public void EnhancedStackTrace_LambdaFailsWhileStaticConstructorIsRunning_DoesNotWaitForIt() {
+            // Act
+            StaticConstructorWaitingForReport.Initialize();
+
+            // Assert
+            Assert.True(StaticConstructorReport.IsFinished);
+            Assert.EndsWith("+() => { }", StaticConstructorReport.Trace.GetFrame(0).ToString());
+        }
+
+        private static class StaticLambdaFields {
+            public static readonly Func<int> First = () => throw new InvalidOperationException("first");
+            public static readonly Func<int> Second = () => throw new InvalidOperationException("second");
+        }
+
+        [Fact]
+        public void EnhancedStackTrace_LambdaInStaticField_UsesFieldName() {
+            // Arrange
+            var exception = Assert.Throws<InvalidOperationException>(() => StaticLambdaFields.Second());
+
+            // Act
+            var trace = new System.Diagnostics.EnhancedStackTrace(exception);
+
+            // Assert
+            Assert.EndsWith("StaticLambdaFields.Second()", trace.GetFrame(0).ToString());
         }
 
         private sealed class StubStackTrace : System.Diagnostics.StackTrace {

@@ -9,6 +9,7 @@ using System.Collections.Generic.Enumerable;
 using System.Diagnostics.Internal;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -26,18 +27,6 @@ namespace System.Diagnostics
             if (exception == null)
             {
                 return new List<EnhancedStackFrame>();
-            }
-
-            // CUSTOM: Reading a static field of a failed type rethrows this same exception, which erases its stack trace.
-            // The inner exception escaped the static constructor, so that is its last frame.
-            if (exception is TypeInitializationException { InnerException: { } inner })
-            {
-                var innerTrace = new StackTrace(inner, false);
-                if (innerTrace.FrameCount > 0 &&
-                    innerTrace.GetFrame(innerTrace.FrameCount - 1)?.GetMethod() is ConstructorInfo { IsStatic: true, DeclaringType: { } failedType })
-                {
-                    FailedTypes.GetValue(failedType, _ => new object());
-                }
             }
 
             var needFileInfo = true;
@@ -112,9 +101,6 @@ namespace System.Diagnostics
 
             return frames;
         }
-
-        // CUSTOM: Types whose static constructor failed. Weak keys allow collectible contexts to unload.
-        private static readonly ConditionalWeakTable<Type, object> FailedTypes = new();
 
         // CUSTOM: A method that can't be resolved keeps its raw name, so it doesn't drop the other frames.
         public static ResolvedMethod GetMethodDisplayString(MethodBase originMethod)
@@ -193,34 +179,11 @@ namespace System.Diagnostics
                         {
                             // TODO: diagnose type's generic type arguments from frame's "this" or something
                         }
-                        else if (!FailedTypes.TryGetValue(type, out _)) // CUSTOM: See GetFrames.
+                        else if (GetAssignedField(method, originMethod) is { } field)
                         {
-                            var fields = type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                            foreach (var field in fields)
-                            {
-                                object? value;
-                                try
-                                {
-                                    value = field.GetValue(field);
-                                }
-                                catch
-                                {
-                                    // CUSTOM: Reading a field throws when the type's static constructor failed. Keep the lambda name.
-                                    break;
-                                }
-
-                                if (value is Delegate d && d.Target is not null)
-                                {
-                                    if (ReferenceEquals(d.Method, originMethod) &&
-                                        d.Target.ToString() == originMethod.DeclaringType?.ToString())
-                                    {
-                                        methodDisplayInfo.Name = field.Name;
-                                        methodDisplayInfo.IsLambda = false;
-                                        method = originMethod;
-                                        break;
-                                    }
-                                }
-                            }
+                            methodDisplayInfo.Name = field.Name;
+                            methodDisplayInfo.IsLambda = false;
+                            method = originMethod;
                         }
                     }
                 }
@@ -299,6 +262,48 @@ namespace System.Diagnostics
             }
 
             return methodDisplayInfo;
+        }
+
+        // CUSTOM: Finds the static field a lambda is assigned to from the static constructor's IL. Reading the field values instead
+        // waits for a static constructor that is still running, and rethrows the exception of one that failed, erasing its stack trace.
+        private static FieldInfo? GetAssignedField(MethodBase staticConstructor, MethodBase lambda)
+        {
+            try
+            {
+                if (staticConstructor.GetMethodBody()?.GetILAsByteArray() is not { } il)
+                {
+                    return null;
+                }
+
+                var reader = new ILReader(il);
+                var isLambda = false;
+                while (reader.Read(staticConstructor))
+                {
+                    if (reader.OpCode == OpCodes.Ldftn)
+                    {
+                        isLambda = reader.Operand == lambda;
+                    }
+                    else if (isLambda && reader.OpCode == OpCodes.Stsfld)
+                    {
+                        // The compiler can cache the delegate in a field of its own class first.
+                        var field = staticConstructor.Module.ResolveField(reader.MetadataToken);
+                        if (field?.DeclaringType == staticConstructor.DeclaringType)
+                        {
+                            return field;
+                        }
+                    }
+                    else if (reader.OpCode != OpCodes.Newobj && reader.OpCode != OpCodes.Dup)
+                    {
+                        isLambda = false;
+                    }
+                }
+            }
+            catch
+            {
+                // Keep the lambda name when the IL can't be interpreted.
+            }
+
+            return null;
         }
 
         private static bool IsFSharpAsync(MethodBase method)
