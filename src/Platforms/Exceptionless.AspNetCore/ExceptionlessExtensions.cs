@@ -70,8 +70,9 @@ namespace Exceptionless {
             // this is necessary to obtain Session and Request information outside of ExceptionlessMiddleware
             var contextAccessor = app.ApplicationServices.GetService<IHttpContextAccessor>();
 
-            client.Startup();
+            // Startup can submit a session start event, so the host environment has to be applied first.
             client.Configuration.SetDefaultEnvironment(app.ApplicationServices.GetService<IHostEnvironment>()?.EnvironmentName);
+            client.Startup();
             client.Configuration.AddPlugin(new ExceptionlessAspNetCorePlugin(contextAccessor));
             client.Configuration.AddPlugin<IgnoreUserAgentPlugin>();
             //client.Configuration.Resolver.Register<ILastReferenceIdManager, WebLastReferenceIdManager>();
