@@ -25,9 +25,15 @@ updates:
     webapi:
       patterns:
         - "Microsoft.AspNet.*"
-    xunit:
+    testing:
       patterns:
         - "xunit*"
+        - "Microsoft.NET.Test.Sdk"
+        - "Moq"
+    build-tools:
+      patterns:
+        - "AsyncFixer"
+        - "MinVer"
 
 - package-ecosystem: github-actions
   directory: "/"
@@ -35,6 +41,10 @@ updates:
     interval: weekly
   cooldown:
     default-days: 7
+  groups:
+    github-actions:
+      patterns:
+        - "*"
 
 - package-ecosystem: dotnet-sdk
   directory: "/"
