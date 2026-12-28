@@ -63,7 +63,25 @@ namespace Exceptionless.Tests.Extensions {
             events[0].GetHashCode();
 
             // Assert
-            Assert.InRange(values.Sum(value => value.HashCount), events.Length, 20000);
+            Assert.InRange(values.Sum(value => value.HashCount), events.Length, 30000);
+        }
+
+        [Theory]
+        [InlineData(3)]
+        [InlineData(6)]
+        [InlineData(7)]
+        [InlineData(12)]
+        public void GetHashCode_EventsReferringToEachOtherInDifferentKeyOrder_ReturnsSameHash(int count) {
+            // Arrange
+            var first = CreateConnectedEvent(Enumerable.Range(0, count).ToArray());
+            var second = CreateConnectedEvent(Enumerable.Range(0, count).Reverse().ToArray());
+
+            // Act
+            int firstHash = first.GetHashCode();
+            int secondHash = second.GetHashCode();
+
+            // Assert
+            Assert.Equal(firstHash, secondHash);
         }
 
         [Fact]
@@ -257,6 +275,16 @@ namespace Exceptionless.Tests.Extensions {
             public override int GetHashCode() => Throw ? throw new InvalidOperationException() : 1;
 
             public override bool Equals(object obj) => ReferenceEquals(this, obj);
+        }
+
+        private static Event CreateConnectedEvent(int[] keyOrder) {
+            var events = Enumerable.Range(0, keyOrder.Length).Select(id => new Event { Message = "event" + id }).ToArray();
+            foreach (var ev in events) {
+                foreach (int index in keyOrder)
+                    ev.Data["event" + index] = events[index];
+            }
+
+            return events[0];
         }
 
         private class CountingValue {

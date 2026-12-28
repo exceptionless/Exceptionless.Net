@@ -1,17 +1,19 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Exceptionless {
     internal static class CollectionEqualityExtensions {
-        // Models that all refer to each other can be reached by a huge number of paths. Once a circular reference is found,
-        // only this many more dictionaries and errors are hashed.
-        private const int MAX_HASHED_AFTER_CIRCULAR_REFERENCE = 10000;
+        // Models that all refer to each other can be reached by a huge number of paths, so no more dictionaries and errors than
+        // this are hashed when there is a circular reference.
+        private const int MAX_HASHED_WITH_CIRCULAR_REFERENCE = 10000;
 
         // The dictionaries and errors this thread is currently hashing or comparing, outermost first. Models hash their own Data and
         // inner error, so a model that refers back to itself always reaches a dictionary or error that is already in here.
         [ThreadStatic] private static List<object> _hashing;
         [ThreadStatic] private static int _circularReferences;
-        [ThreadStatic] private static int _hashedAfterCircularReference;
+        [ThreadStatic] private static int _hashed;
+        [ThreadStatic] private static bool _sortKeys;
         [ThreadStatic] private static List<object> _comparingSource;
         [ThreadStatic] private static List<object> _comparingOther;
 
@@ -139,6 +141,8 @@ namespace Exceptionless {
             int circularReferences = _circularReferences;
             try {
                 int hashCode = GetEntriesHashCode(source, exclusions);
+                if (TryRestartWithSortedKeys(hashing))
+                    hashCode = GetEntriesHashCode(source, exclusions);
 
                 // Hashes are combined with XOR, so the fields of a model that contains itself would cancel out and
                 // events with different messages would look the same. Only hashes with a circular reference may change here.
@@ -154,7 +158,7 @@ namespace Exceptionless {
 
             var keyValuePairHashes = new List<int>(source.Keys.Count);
 
-            foreach (string key in source.Keys) {
+            foreach (string key in _sortKeys ? source.Keys.OrderBy(k => k, StringComparer.Ordinal) : (IEnumerable<string>)source.Keys) {
                 if (exclusions != null && exclusions.Contains(key))
                     continue;
 
@@ -189,6 +193,9 @@ namespace Exceptionless {
             int circularReferences = _circularReferences;
             try {
                 int hashCode = inner.GetHashCode();
+                if (TryRestartWithSortedKeys(hashing))
+                    hashCode = inner.GetHashCode();
+
                 return circularReferences == _circularReferences ? hashCode : Scramble(hashCode);
             } finally {
                 hashing.RemoveAt(hashing.Count - 1);
@@ -222,19 +229,36 @@ namespace Exceptionless {
             }
         }
 
+        private static bool IsOverLimit() => _circularReferences > 0 && _hashed > MAX_HASHED_WITH_CIRCULAR_REFERENCE;
+
         private static bool TryStartHashing(List<object> hashing, object item) {
             if (hashing.Count is 0) {
                 _circularReferences = 0;
-                _hashedAfterCircularReference = 0;
+                _hashed = 0;
+                _sortKeys = false;
             }
 
-            bool reachedLimit = _circularReferences > 0 && ++_hashedAfterCircularReference > MAX_HASHED_AFTER_CIRCULAR_REFERENCE;
-            if (reachedLimit || IndexOfReference(hashing, item) >= 0) {
+            _hashed++;
+            if (IsOverLimit() || IndexOfReference(hashing, item) >= 0) {
                 _circularReferences++;
                 return false;
             }
 
             hashing.Add(item);
+            return true;
+        }
+
+        /// <summary>
+        /// The limit skips whatever is reached last, so the outermost item has to be hashed again in an order that doesn't depend on
+        /// when keys were added. Otherwise equal events could get different hashes.
+        /// </summary>
+        private static bool TryRestartWithSortedKeys(List<object> hashing) {
+            if (hashing.Count > 1 || !IsOverLimit())
+                return false;
+
+            // The circular references still count, so the limit applies from the start and the hash is scrambled.
+            _hashed = 0;
+            _sortKeys = true;
             return true;
         }
 
