@@ -44,7 +44,7 @@ namespace Exceptionless.Tests.Queue {
             await queue.ProcessAsync();
 
             // Assert
-            Assert.Single(_requests, batch => batch.Length == 1 && batch[0] == "3");
+            Assert.Single(_requests, batch => batch.Length is 1 && String.Equals(batch[0], "3"));
             var accepted = _posted.Where(post => post.Response.Success).SelectMany(post => post.Events);
             Assert.Equal(new[] { "1", "2", "4", "5" }, accepted.Select(ev => ev.Message).OrderBy(id => id));
             Assert.Empty(_storage.GetObjectList());
@@ -69,7 +69,7 @@ namespace Exceptionless.Tests.Queue {
         [Fact]
         public async Task ProcessAsync_WhenSubmissionThrows_ReleasesFailedAndPendingHalves() {
             // Arrange
-            using var queue = CreateQueue(4, batch => batch.Length == 4 ? 413 : throw new TimeoutException());
+            using var queue = CreateQueue(4, batch => batch.Length is 4 ? 413 : throw new TimeoutException());
 
             // Act
             await queue.ProcessAsync();
@@ -83,7 +83,7 @@ namespace Exceptionless.Tests.Queue {
         [Fact]
         public async Task ProcessAsync_WhenOverQuota_DiscardsPendingHalves() {
             // Arrange
-            using var queue = CreateQueue(4, batch => batch.Length == 4 ? 413 : 402);
+            using var queue = CreateQueue(4, batch => batch.Length is 4 ? 413 : 402);
 
             // Act
             await queue.ProcessAsync();
@@ -138,7 +138,7 @@ namespace Exceptionless.Tests.Queue {
         [Fact]
         public async Task ProcessAsync_WhenOverQuotaAndStorageThrows_DiscardsNewEvents() {
             // Arrange
-            using var queue = CreateQueue(4, batch => batch.Length == 4 ? 413 : 402, CreateStorageWithFailingDeletes());
+            using var queue = CreateQueue(4, batch => batch.Length is 4 ? 413 : 402, CreateStorageWithFailingDeletes());
 
             // Act
             await queue.ProcessAsync();
@@ -151,7 +151,7 @@ namespace Exceptionless.Tests.Queue {
         [Fact]
         public async Task ProcessAsync_WhenStorageThrowsAfterASplit_ReleasesThePendingHalf() {
             // Arrange
-            using var queue = CreateQueue(4, batch => batch.Length == 4 ? 413 : 200, CreateStorageWithFailingDeletes());
+            using var queue = CreateQueue(4, batch => batch.Length is 4 ? 413 : 200, CreateStorageWithFailingDeletes());
 
             // Act
             await queue.ProcessAsync();
