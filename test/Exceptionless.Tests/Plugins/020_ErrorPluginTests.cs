@@ -427,7 +427,7 @@ namespace Exceptionless.Tests.Plugins {
             using var client = new ExceptionlessClient();
             var first = new Exception().ToErrorModel(client);
             var name = typeof(ErrorPluginTests).Assembly.GetName().Name;
-            var module = Assert.Single(first.Modules, m => m.Name == name);
+            var module = Assert.Single(first.Modules, m => String.Equals(m.Name, name, StringComparison.Ordinal));
             module.ModuleId = -42;
             module.Data["report-only"] = true;
 
@@ -435,7 +435,7 @@ namespace Exceptionless.Tests.Plugins {
             var second = new Exception().ToErrorModel(client);
 
             // Assert
-            var other = Assert.Single(second.Modules, m => m.Name == name);
+            var other = Assert.Single(second.Modules, m => String.Equals(m.Name, name, StringComparison.Ordinal));
             Assert.Equal(-42, module.ModuleId);
             Assert.DoesNotContain("report-only", other.Data.Keys);
             Assert.Equal(second.Modules.IndexOf(other) + 1, other.ModuleId);
