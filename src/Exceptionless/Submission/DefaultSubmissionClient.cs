@@ -139,6 +139,7 @@ namespace Exceptionless.Submission {
 
             string url = $"{GetHeartbeatServiceEndPoint(config)}/events/session/heartbeat?id={sessionIdOrUserId}&close={closeSession.ToString(CultureInfo.InvariantCulture)}";
             try {
+                // Heartbeats are fire and forget: the response is only disposed, its status is not checked.
                 using (var request = CreateRequest(HttpMethod.Get, url, config.ApiKey))
                 using (await _client.Value.SendAsync(request).ConfigureAwait(false)) {}
             } catch (Exception ex) {

@@ -270,6 +270,44 @@ namespace Exceptionless.Tests.Submission {
             Assert.Equal("{\"custom\":true}", Encoding.UTF8.GetString(request.Body));
         }
 
+        [Fact]
+        public async Task GetSettingsAsync_OkResponse_ReturnsSettingsAndVersion() {
+            // Arrange
+            var config = CreateConfig();
+            var handler = new RecordingHandler(HttpStatusCode.OK, "{\"version\":5,\"settings\":{\"FeatureX\":\"true\"}}");
+            using var client = new TestSubmissionClient(config, handler);
+
+            // Act
+            var response = await client.GetSettingsAsync(config, 4, new DefaultJsonSerializer());
+
+            // Assert
+            Assert.True(response.Success);
+            Assert.Equal(5, response.SettingsVersion);
+            Assert.Equal("true", response.Settings["FeatureX"]);
+            var request = Assert.Single(handler.Requests);
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("http://localhost:5000/api/v2/projects/config?v=4", request.Uri.ToString());
+        }
+
+        [Theory]
+        [InlineData(HttpStatusCode.NotModified, "", "Settings have not been modified.")]
+        [InlineData(HttpStatusCode.OK, "", "Invalid configuration settings.")]
+        [InlineData(HttpStatusCode.BadRequest, "{\"message\":\"Invalid version\"}", "Invalid version")]
+        public async Task GetSettingsAsync_ResponseWithoutSettings_ReturnsFailureWithMessage(HttpStatusCode statusCode, string body, string expectedMessage) {
+            // Arrange
+            var config = CreateConfig();
+            var handler = new RecordingHandler(statusCode, body);
+            using var client = new TestSubmissionClient(config, handler);
+
+            // Act
+            var response = await client.GetSettingsAsync(config, 4, new DefaultJsonSerializer());
+
+            // Assert
+            Assert.False(response.Success);
+            Assert.Null(response.Settings);
+            Assert.Equal(expectedMessage, response.Message);
+        }
+
         private static ExceptionlessConfiguration CreateConfig(string serverUrl = "http://localhost:5000", string apiKey = ApiKey) {
             return new ExceptionlessConfiguration(DependencyResolver.CreateDefault()) {
                 ApiKey = apiKey,
