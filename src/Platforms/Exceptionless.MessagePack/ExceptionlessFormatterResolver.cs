@@ -38,7 +38,7 @@ namespace Exceptionless.MessagePack {
                 var formatter = global::MessagePack.Resolvers.ContractlessStandardResolver.Instance.GetFormatter<T>();
 
                 // These can't contain themselves. The formatter for object passes the value on to the formatter for its actual type.
-                if (formatter == null || typeof(T).IsValueType || typeof(T) == typeof(string) || typeof(T) == typeof(object))
+                if (formatter is null || typeof(T).IsValueType || typeof(T) == typeof(string) || typeof(T) == typeof(object))
                     return formatter;
 
                 return new CircularReferenceFormatter<T>(formatter);

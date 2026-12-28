@@ -16,7 +16,7 @@ namespace Exceptionless.MessagePack {
         }
 
         public void Serialize(ref MessagePackWriter writer, T value, MessagePackSerializerOptions options) {
-            if (value == null) {
+            if (value is null) {
                 _formatter.Serialize(ref writer, value, options);
                 return;
             }
@@ -72,7 +72,7 @@ namespace Exceptionless.MessagePack {
                 return false;
             }
 
-            if (_written != null && ++_objectsInLoop > MAX_OBJECTS_IN_LOOP && _written.Contains(value))
+            if (_written is not null && ++_objectsInLoop > MAX_OBJECTS_IN_LOOP && _written.Contains(value))
                 return false;
 
             _active.Add(new KeyValuePair<object, object>(value, formatter));

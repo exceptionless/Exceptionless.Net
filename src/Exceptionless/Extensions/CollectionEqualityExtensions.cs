@@ -179,7 +179,7 @@ namespace Exceptionless {
         /// Hashes the inner error of <paramref name="source" />, which may refer back to it.
         /// </summary>
         internal static int GetInnerHashCode(object source, object inner) {
-            if (inner == null)
+            if (inner is null)
                 return 0;
 
             var hashing = _hashing ??= new List<object>();
@@ -202,7 +202,7 @@ namespace Exceptionless {
             if (ReferenceEquals(sourceInner, otherInner))
                 return true;
 
-            if (sourceInner == null || otherInner == null)
+            if (sourceInner is null || otherInner is null)
                 return false;
 
             var comparingSource = _comparingSource ??= new List<object>();
@@ -223,7 +223,7 @@ namespace Exceptionless {
         }
 
         private static bool TryStartHashing(List<object> hashing, object item) {
-            if (hashing.Count == 0) {
+            if (hashing.Count is 0) {
                 _circularReferences = 0;
                 _hashedAfterCircularReference = 0;
             }
