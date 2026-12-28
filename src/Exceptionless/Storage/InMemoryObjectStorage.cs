@@ -82,12 +82,14 @@ namespace Exceptionless.Storage {
 
                 _storage.TryGetValue(newpath, out var replaced);
                 if (replaced == value) {
+                    // Same key, paths ignore case. Remove it first so the object is kept and the key gets the new casing.
                     _storage.Remove(oldpath);
                     _storage[newpath] = value;
                 } else {
                     if (replaced != null)
                         _evictionOrder.Remove(replaced.Item3);
 
+                    // Add before removing, the other way around changes the order GetObjectList returns.
                     _storage[newpath] = value;
                     _storage.Remove(oldpath);
                 }

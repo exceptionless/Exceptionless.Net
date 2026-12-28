@@ -176,6 +176,54 @@ namespace Exceptionless.Tests.Storage {
         }
 
         [Fact]
+        public void RenameObject_MissingPath_ReturnsFalse() {
+            // Arrange
+            var storage = new InMemoryObjectStorage(2);
+            storage.SaveObject("1.json", "1");
+
+            // Act
+            bool renamed = storage.RenameObject("missing.json", "1.json");
+
+            // Assert
+            Assert.False(renamed);
+            Assert.Equal("1", storage.GetObject<string>("1.json"));
+        }
+
+        [Theory]
+        [InlineData("1.json", true, 0)]
+        [InlineData("missing.json", false, 1)]
+        public void DeleteObject_ExistingOrMissingPath_ReturnsWhetherObjectWasDeleted(string path, bool expectedResult, int expectedCount) {
+            // Arrange
+            var storage = new InMemoryObjectStorage(2);
+            storage.SaveObject("1.json", "1");
+
+            // Act
+            bool deleted = storage.DeleteObject(path);
+
+            // Assert
+            Assert.Equal(expectedResult, deleted);
+            Assert.Equal(expectedCount, storage.Count);
+        }
+
+        [Fact]
+        public void GetObjectInfo_RenamedObject_ReturnsInfoForNewPathOnly() {
+            // Arrange
+            var storage = new InMemoryObjectStorage(2);
+            storage.SaveObject("1.json", "1");
+            var created = storage.GetObjectInfo("1.json").Created;
+            storage.RenameObject("1.json", "2.json");
+
+            // Act
+            var oldInfo = storage.GetObjectInfo("1.json");
+            var newInfo = storage.GetObjectInfo("2.json");
+
+            // Assert
+            Assert.Null(oldInfo);
+            Assert.Equal("2.json", newInfo.Path);
+            Assert.Equal(created, newInfo.Created);
+        }
+
+        [Fact]
         public void SaveObject_AfterDispose_RespectsMaxObjects() {
             // Arrange
             var storage = new InMemoryObjectStorage(2);
