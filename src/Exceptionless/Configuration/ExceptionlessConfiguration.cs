@@ -397,7 +397,7 @@ namespace Exceptionless {
             // Never modify a snapshot that an event may still be using.
             while (true) {
                 var current = OrderedPlugins;
-                var previous = Array.Find(current, p => p.Key == key);
+                var previous = Array.Find(current, p => String.Equals(p.Key, key));
                 if (previous == null && registration == null)
                     return;
 
