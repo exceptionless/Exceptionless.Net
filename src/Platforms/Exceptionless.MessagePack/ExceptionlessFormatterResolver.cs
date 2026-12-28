@@ -27,6 +27,7 @@ namespace Exceptionless.MessagePack {
             if (_formatterMap.TryGetValue(typeof(T), out var formatter)) {
                 return (IMessagePackFormatter<T>)formatter;
             }
+
             return DefaultFormatter<T>.Instance;
         }
 
