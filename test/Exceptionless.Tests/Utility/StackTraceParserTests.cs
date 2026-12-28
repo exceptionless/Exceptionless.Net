@@ -80,7 +80,11 @@ namespace Exceptionless.Tests.Utility {
         [InlineData("not a stack trace")]
         [InlineData("at ")]
         public void Parse_WithoutFrames_ReturnsEmpty(string? stackTrace) {
-            Assert.Empty(StackTraceParser.Parse(stackTrace));
+            // Act
+            var frames = StackTraceParser.Parse(stackTrace);
+
+            // Assert
+            Assert.Empty(frames);
         }
 
         [Fact]

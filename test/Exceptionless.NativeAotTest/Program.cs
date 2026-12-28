@@ -36,7 +36,7 @@ namespace Exceptionless.NativeAotTest {
             await RunAsync(() => ReplaysEventsFromDiskAsync(collector));
             await RunAsync(() => DoesNotThrowWhenServicesCannotBeCreatedAsync(collector));
 
-            Console.WriteLine(_failures == 0 ? "All checks passed." : $"{_failures} checks failed.");
+            Console.WriteLine(_failures is 0 ? "All checks passed." : $"{_failures} checks failed.");
             return _failures;
         }
 
@@ -80,29 +80,29 @@ namespace Exceptionless.NativeAotTest {
             CheckLog(log);
 
             var ev = collector.GetEvent("a log message");
-            Check(ev.GetProperty("type").GetString() == Event.KnownTypes.Log && ev.GetProperty("source").GetString() == "source", "log event has its type and source");
-            Check(ev.GetProperty("value").GetDecimal() == 3.5m && ev.GetProperty("geo").GetString() == "1.5,2.5", "log event has its value and location");
-            Check(ev.GetProperty("tags").EnumerateArray().Any(t => t.GetString() == nameof(TagPlugin)), "plugin that is registered by type runs");
+            Check(String.Equals(ev.GetProperty("type").GetString(), Event.KnownTypes.Log) && String.Equals(ev.GetProperty("source").GetString(), "source"), "log event has its type and source");
+            Check(ev.GetProperty("value").GetDecimal() is 3.5m && String.Equals(ev.GetProperty("geo").GetString(), "1.5,2.5"), "log event has its value and location");
+            Check(ev.GetProperty("tags").EnumerateArray().Any(t => String.Equals(t.GetString(), nameof(TagPlugin))), "plugin that is registered by type runs");
 
             var data = ev.GetProperty("data");
-            Check(data.GetProperty("@user").GetProperty("identity").GetString() == "id", "user is serialized");
+            Check(String.Equals(data.GetProperty("@user").GetProperty("identity").GetString(), "id"), "user is serialized");
             Check(data.GetProperty("@stack").GetProperty("signature_data").GetRawText().Contains("stacking-key"), "stacking info is serialized");
-            Check(data.GetProperty("@environment").GetProperty("runtime_version").GetString() == Environment.Version.ToString(), "environment is serialized");
-            Check(data.GetProperty("numbers").GetString() == "[1,2]" && data.GetProperty("set").GetString() == "[3]", "collections of value types are serialized");
-            Check(data.GetProperty("dictionary").GetString() == """{"key":1,"nested":["a"]}""", "dictionary is serialized");
-            Check(data.GetProperty("order").GetString() == """{"Total":5}""", "preserved app type is serialized");
+            Check(String.Equals(data.GetProperty("@environment").GetProperty("runtime_version").GetString(), Environment.Version.ToString()), "environment is serialized");
+            Check(String.Equals(data.GetProperty("numbers").GetString(), "[1,2]") && String.Equals(data.GetProperty("set").GetString(), "[3]"), "collections of value types are serialized");
+            Check(String.Equals(data.GetProperty("dictionary").GetString(), """{"key":1,"nested":["a"]}"""), "dictionary is serialized");
+            Check(String.Equals(data.GetProperty("order").GetString(), """{"Total":5}"""), "preserved app type is serialized");
 
             var error = collector.GetError("outer");
-            Check(error.GetProperty("type").GetString() == nameof(InvalidOperationException), "error has its type");
-            Check(error.GetProperty("code").GetString() == new InvalidOperationException().HResult.ToString(), "error has its code");
+            Check(String.Equals(error.GetProperty("type").GetString(), nameof(InvalidOperationException)), "error has its type");
+            Check(String.Equals(error.GetProperty("code").GetString(), new InvalidOperationException().HResult.ToString()), "error has its code");
             CheckFrame(error, "Exceptionless.NativeAotTest", $"{nameof(Program)}+<{nameof(FailAsync)}>d__", "MoveNext");
 
             var inner = error.GetProperty("inner");
-            Check(inner.GetProperty("message").GetString() == "inner", "inner error is serialized");
+            Check(String.Equals(inner.GetProperty("message").GetString(), "inner"), "inner error is serialized");
             CheckFrame(inner, "Exceptionless.NativeAotTest", nameof(Program), nameof(Throw), "Int32", "List`1");
 
-            Check(collector.GetError("first").ValueKind == JsonValueKind.Object && collector.GetError("second").ValueKind == JsonValueKind.Object, "aggregate exception is split");
-            Check(client.Configuration.Settings.GetString("setting") == "from server", "server settings are applied");
+            Check(collector.GetError("first").ValueKind is JsonValueKind.Object && collector.GetError("second").ValueKind is JsonValueKind.Object, "aggregate exception is split");
+            Check(String.Equals(client.Configuration.Settings.GetString("setting"), "from server"), "server settings are applied");
             Check(collector.Requests.Any(r => r.Path.Contains("/events/session/heartbeat")), "session end is sent");
 
             await client.ShutdownAsync();
@@ -133,7 +133,7 @@ namespace Exceptionless.NativeAotTest {
             using (var client = CreateClient(collector, log, c => c.AddPlugin<PluginWithTrimmedDependency>())) {
                 client.SubmitLog("source", "a message after a broken plugin", LogLevel.Error);
                 await client.ProcessQueueAsync();
-                Check(collector.GetEvent("a message after a broken plugin").ValueKind == JsonValueKind.Object, "broken plugin does not lose the event");
+                Check(collector.GetEvent("a message after a broken plugin").ValueKind is JsonValueKind.Object, "broken plugin does not lose the event");
                 Check(log.GetLogEntries().Any(e => e.Message.Contains(nameof(PluginWithTrimmedDependency))), "broken plugin is logged");
             }
 
@@ -181,15 +181,15 @@ namespace Exceptionless.NativeAotTest {
 
         private static void CheckFrame(JsonElement error, string ns, string type, string method, params string[] parameterTypes) {
             var frames = error.GetProperty("stack_trace").EnumerateArray().ToList();
-            Check(frames.Any(f => f.GetProperty("declaring_namespace").GetString() == ns
+            Check(frames.Any(f => String.Equals(f.GetProperty("declaring_namespace").GetString(), ns)
                 && f.GetProperty("declaring_type").GetString()!.StartsWith(type, StringComparison.Ordinal)
-                && f.GetProperty("name").GetString() == method
+                && String.Equals(f.GetProperty("name").GetString(), method)
                 && f.GetProperty("parameters").EnumerateArray().Select(p => p.GetProperty("type").GetString()).SequenceEqual(parameterTypes)), $"stack trace has a frame for {type}.{method}");
         }
 
         private static void CheckLog(InMemoryExceptionlessLog log) {
             var entries = log.GetLogEntries();
-            Check(entries.Count == 0, "client logs no warnings or errors" + String.Concat(entries.Select(e => $"{Environment.NewLine}  {e.Message} {e.Exception}")));
+            Check(entries.Count is 0, "client logs no warnings or errors" + String.Concat(entries.Select(e => $"{Environment.NewLine}  {e.Message} {e.Exception}")));
         }
 
         private static void Check(bool condition, string description) {
@@ -256,10 +256,10 @@ namespace Exceptionless.NativeAotTest {
                 }
             }
 
-            public JsonElement GetEvent(string message) => Find(e => e.GetProperty("message").GetString() == message);
+            public JsonElement GetEvent(string message) => Find(e => String.Equals(e.GetProperty("message").GetString(), message));
 
             public JsonElement GetError(string message) {
-                return Find(e => e.GetProperty("data").TryGetProperty("@error", out var error) && error.GetProperty("message").GetString() == message)
+                return Find(e => e.GetProperty("data").TryGetProperty("@error", out var error) && String.Equals(error.GetProperty("message").GetString(), message))
                     .GetProperty("data").GetProperty("@error");
             }
 
@@ -278,7 +278,7 @@ namespace Exceptionless.NativeAotTest {
                         return;
                     }
 
-                    bool isCompressed = context.Request.Headers["Content-Encoding"] == "gzip";
+                    bool isCompressed = String.Equals(context.Request.Headers["Content-Encoding"], "gzip");
                     using (var reader = new StreamReader(isCompressed ? new GZipStream(context.Request.InputStream, CompressionMode.Decompress) : context.Request.InputStream)) {
                         string body = await reader.ReadToEndAsync();
                         lock (_requests)

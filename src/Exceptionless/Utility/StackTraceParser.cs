@@ -74,12 +74,12 @@ namespace Exceptionless.Utility {
 
             // Constructors are named ".ctor" and ".cctor", which leaves an empty name in front of the last one.
             int typeEnd = last;
-            if (typeEnd > 0 && names[typeEnd - 1].Length == 0) {
+            if (typeEnd > 0 && names[typeEnd - 1].Length is 0) {
                 method.Name = "." + method.Name;
                 typeEnd--;
             }
 
-            if (typeEnd == 0)
+            if (typeEnd is 0)
                 return;
 
             // The text separates nested types with a dot as well. Only compiler generated types and types nested in a generic type
@@ -98,18 +98,18 @@ namespace Exceptionless.Utility {
         /// </summary>
         private static List<string> Split(string value, char separator) {
             var parts = new List<string>();
-            if (value.Length == 0)
+            if (value.Length is 0)
                 return parts;
 
             int depth = 0;
             int start = 0;
             for (int i = 0; i < value.Length; i++) {
                 char c = value[i];
-                if (c == '<' || c == '[')
+                if (c is '<' or '[')
                     depth++;
-                else if (c == '>' || c == ']')
+                else if (c is '>' or ']')
                     depth--;
-                else if (c == separator && depth == 0) {
+                else if (c == separator && depth is 0) {
                     parts.Add(value.Substring(start, i - start));
                     start = i + 1;
                 }
