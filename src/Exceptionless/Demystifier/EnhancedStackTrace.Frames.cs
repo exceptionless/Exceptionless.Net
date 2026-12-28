@@ -266,6 +266,7 @@ namespace System.Diagnostics
 
         // CUSTOM: Finds the static field a lambda is assigned to from the static constructor's IL. Reading the field values instead
         // waits for a static constructor that is still running, and rethrows the exception of one that failed, erasing its stack trace.
+        // Returns null unless the lambda is assigned directly: in "Field = Wrap(() => ...)" the field can hold another delegate.
         private static FieldInfo? GetAssignedField(MethodBase staticConstructor, MethodBase lambda)
         {
             try

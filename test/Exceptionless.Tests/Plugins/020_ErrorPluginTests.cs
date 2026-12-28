@@ -491,11 +491,12 @@ namespace Exceptionless.Tests.Plugins {
 
             // Assert
             Assert.Equal(2, trace.FrameCount);
-            Assert.EndsWith("FailingStaticConstructorForInnerException._factory()", trace.GetFrame(0).ToString());
+            Assert.EndsWith($"{nameof(FailingStaticConstructorForInnerException)}._factory()", trace.GetFrame(0).ToString());
             Assert.Equal(stackTrace, exception.StackTrace);
         }
 
         private static class StaticConstructorWaitingForReport {
+            // Only a type with a static field shows the problem, because reading that field is what waited.
             public static readonly object Field = new();
 
             static StaticConstructorWaitingForReport() {
@@ -543,7 +544,7 @@ namespace Exceptionless.Tests.Plugins {
             var trace = new System.Diagnostics.EnhancedStackTrace(exception);
 
             // Assert
-            Assert.EndsWith("StaticLambdaFields.Second()", trace.GetFrame(0).ToString());
+            Assert.EndsWith($"{nameof(StaticLambdaFields)}.{nameof(StaticLambdaFields.Second)}()", trace.GetFrame(0).ToString());
         }
 
         private sealed class StubStackTrace : System.Diagnostics.StackTrace {
@@ -561,6 +562,7 @@ namespace Exceptionless.Tests.Plugins {
 
             public override MethodBase GetMethod() => _method;
 
+            // A file name keeps the PDB lookup from reading the assembly of the mocked method.
             public override string GetFileName() => "stub.cs";
         }
 
@@ -582,7 +584,7 @@ namespace Exceptionless.Tests.Plugins {
 
             // Assert
             Assert.Equal(new[] { resolvable.Name, "Unresolvable", resolvable.Name }, frames.Select(f => f.MethodInfo.Name));
-            Assert.EndsWith("ErrorPluginTests.Unresolvable(?)", frames[1].ToString());
+            Assert.EndsWith($"{nameof(ErrorPluginTests)}.Unresolvable(?)", frames[1].ToString());
         }
 
         [Fact]
