@@ -65,8 +65,7 @@ namespace Exceptionless.Submission {
 
             HttpResponseMessage response;
             try {
-                string encodedId = Uri.EscapeDataString(referenceId ?? String.Empty);
-                string url = $"{GetServiceEndPoint(config)}/events/by-ref/{encodedId}/user-description";
+                string url = $"{GetServiceEndPoint(config)}/events/by-ref/{EncodeIdentifier(referenceId)}/user-description";
                 HttpContent content = new StringContent(data, Encoding.UTF8, "application/json");
 
                 // don't compress data smaller than 4kb
@@ -125,8 +124,7 @@ namespace Exceptionless.Submission {
                 return;
 
             try {
-                string encodedId = Uri.EscapeDataString(sessionIdOrUserId ?? String.Empty);
-                string url = $"{GetHeartbeatServiceEndPoint(config)}/events/session/heartbeat?id={encodedId}&close={closeSession.ToString(CultureInfo.InvariantCulture)}";
+                string url = $"{GetHeartbeatServiceEndPoint(config)}/events/session/heartbeat?id={EncodeIdentifier(sessionIdOrUserId)}&close={closeSession.ToString(CultureInfo.InvariantCulture)}";
                 _client.Value.AddAuthorizationHeader(config.ApiKey);
                 await _client.Value.GetAsync(url).ConfigureAwait(false);
             } catch (Exception ex) {
@@ -220,6 +218,12 @@ namespace Exceptionless.Submission {
                 return values.FirstOrDefault();
 
             return null;
+        }
+
+        private static string EncodeIdentifier(string identifier) {
+            // On .NET Framework EscapeDataString throws on an unpaired surrogate. The UTF-8 round trip replaces it with U+FFFD, like the event JSON does.
+            byte[] bytes = Encoding.UTF8.GetBytes(identifier ?? String.Empty);
+            return Uri.EscapeDataString(Encoding.UTF8.GetString(bytes));
         }
 
         private Uri GetServiceEndPoint(ExceptionlessConfiguration config) {

@@ -61,6 +61,38 @@ namespace Exceptionless.Tests.Submission {
             Assert.Equal("user-description", Assert.Single(segments.Skip(6)));
         }
 
+        [Fact]
+        public async Task SendHeartbeatAsync_WithUnpairedSurrogate_SendsReplacementCharacter() {
+            // Arrange
+            using var resolver = DependencyResolver.CreateDefault();
+            var config = new ExceptionlessConfiguration(resolver) { ApiKey = "test-api-key" };
+            var handler = new RecordingHandler();
+            using var client = new TestSubmissionClient(config, handler);
+
+            // Act
+            await client.SendHeartbeatAsync("broken\uD83D", false, config);
+
+            // Assert
+            Assert.NotNull(handler.RequestUri);
+            Assert.Equal("?id=broken%EF%BF%BD&close=False", handler.RequestUri.Query);
+        }
+
+        [Fact]
+        public async Task PostUserDescriptionAsync_WithUnpairedSurrogate_SendsReplacementCharacter() {
+            // Arrange
+            using var resolver = DependencyResolver.CreateDefault();
+            var config = new ExceptionlessConfiguration(resolver) { ApiKey = "test-api-key" };
+            var handler = new RecordingHandler();
+            using var client = new TestSubmissionClient(config, handler);
+
+            // Act
+            await client.PostUserDescriptionAsync("broken\uD83D", new UserDescription("user@example.com", "It broke"), config, resolver.GetJsonSerializer());
+
+            // Assert
+            Assert.NotNull(handler.RequestUri);
+            Assert.Equal("/api/v2/events/by-ref/broken%EF%BF%BD/user-description", handler.RequestUri.AbsolutePath);
+        }
+
         private sealed class TestSubmissionClient : DefaultSubmissionClient {
             private readonly HttpMessageHandler _handler;
 
