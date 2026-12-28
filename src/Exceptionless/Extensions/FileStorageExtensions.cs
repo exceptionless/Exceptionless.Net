@@ -91,12 +91,13 @@ namespace Exceptionless.Extensions {
         }
 
         public static void ReleaseStaleLocks(this IObjectStorage storage, string queueName, TimeSpan? maxLockAge = null) {
-            if (!maxLockAge.HasValue)
-                maxLockAge = TimeSpan.FromHours(1);
-
-            var files = storage.GetObjectList(Path.Combine(queueName, "q", "*" + LockExtension + "*"), 500).ToList();
-            foreach (var file in files.Where(f => IsStaleLock(f, maxLockAge.Value)))
+            foreach (var file in storage.GetStaleLocks(queueName, maxLockAge))
                 storage.ReleaseFile(file);
+        }
+
+        internal static ICollection<ObjectInfo> GetStaleLocks(this IObjectStorage storage, string queueName, TimeSpan? maxLockAge = null) {
+            var maxAge = maxLockAge ?? TimeSpan.FromHours(1);
+            return storage.GetObjectList(Path.Combine(queueName, "q", "*" + LockExtension + "*"), 500).Where(f => IsStaleLock(f, maxAge)).ToList();
         }
 
         private static bool IsLocked(ObjectInfo info) {

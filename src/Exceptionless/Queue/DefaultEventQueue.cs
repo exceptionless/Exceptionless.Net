@@ -55,10 +55,8 @@ namespace Exceptionless.Queue {
                 _log.Trace(typeof(DefaultEventQueue), "Processing queue...");
                 string queueName = _config.GetQueueName();
                 _storage.CleanupQueueFiles(queueName, _config.QueueMaxAge, _config.QueueMaxAttempts);
-
-                // A running pass can hold its locks past the maximum age, for example when the computer sleeps during a request.
                 if (isOnlyPass)
-                    _storage.ReleaseStaleLocks(queueName);
+                    ReleaseStaleLocks(queueName);
 
                 DateTime maxCreatedDate = DateTime.Now;
                 int batchSize = _config.SubmissionBatchSize;
@@ -142,6 +140,20 @@ namespace Exceptionless.Queue {
             } catch (Exception ex) {
                 _log.Error(typeof(DefaultEventQueue), ex, String.Concat("An error occurred processing the queue: ", ex.Message));
             }
+        }
+
+        // A running pass can hold its locks past the maximum age, for example when the computer sleeps during a request,
+        // so only a pass that is running alone may release them.
+        // Overlapping passes still send unlocked events, which a flush at shutdown relies on.
+        private void ReleaseStaleLocks(string queueName) {
+            var staleLocks = _storage.GetStaleLocks(queueName);
+
+            // A pass that started during the lookup may own some of these locks.
+            if (Volatile.Read(ref _activePasses) > 1)
+                return;
+
+            foreach (var file in staleLocks)
+                _storage.ReleaseFile(file);
         }
 
         public void SuspendProcessing(TimeSpan? duration = null, bool discardFutureQueuedItems = false, bool clearQueue = false) {

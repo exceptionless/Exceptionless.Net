@@ -390,7 +390,7 @@ namespace Exceptionless.Tests.Storage {
         private const string QueueName = "test-api";
 
         /// <summary>Changes when the locked events were locked, which is stored in the lock's extension.</summary>
-        private static void SetLockTime(IObjectStorage storage, DateTimeOffset lockTime) {
+        protected static void SetLockTime(IObjectStorage storage, DateTimeOffset lockTime) {
             foreach (string path in storage.GetObjectList().Select(f => f.Path).ToList())
                 Assert.True(storage.RenameObject(path, path.Substring(0, path.LastIndexOf(".x")) + ".x" + lockTime.ToUnixTimeMilliseconds()));
         }
