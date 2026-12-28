@@ -10,6 +10,30 @@ updates:
     semver-major-days: 7
     semver-minor-days: 7
     semver-patch-days: 7
+  groups:
+    aws:
+      patterns:
+        - "AWSSDK.*"
+        - "Amazon.Lambda.*"
+    microsoft:
+      patterns:
+        - "Microsoft.AspNetCore.*"
+        - "Microsoft.Extensions.*"
+    testing:
+      patterns:
+        - "xunit*"
+        - "Microsoft.NET.Test.Sdk"
+        - "Moq"
+    build-tools:
+      patterns:
+        - "AsyncFixer"
+        - "MinVer"
+    minor-and-patch:
+      patterns:
+        - "*"
+      update-types:
+        - "minor"
+        - "patch"
 
 - package-ecosystem: github-actions
   directory: "/"
@@ -17,6 +41,10 @@ updates:
     interval: weekly
   cooldown:
     default-days: 7
+  groups:
+    github-actions:
+      patterns:
+        - "*"
 
 - package-ecosystem: dotnet-sdk
   directory: "/"
