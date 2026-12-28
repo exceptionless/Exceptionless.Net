@@ -27,7 +27,7 @@ The first match in this order wins:
 |---|---|---|
 | 1 | Per event | `builder.SetEnvironment("staging")` |
 | 2 | Code | `config.SetEnvironment("production")`, or `config.Environment` inside `AddExceptionless(c => ...)` |
-| 3 | Configuration (later sources replace earlier ones) | `Exceptionless:Environment` in `appsettings.json` · `Exceptionless__Environment` env var · `[assembly: Exceptionless(..., Environment = "production")]` · `<exceptionless environment="production" />` · `Exceptionless:Environment` app setting |
+| 3 | Configuration (later sources replace earlier ones) | `Exceptionless:Environment` in `appsettings.json` · `[assembly: Exceptionless(..., Environment = "production")]` · `<exceptionless environment="production" />` · `Exceptionless:Environment` app setting · `Exceptionless__Environment` env var |
 | 4 | Host | `IHostEnvironment.EnvironmentName`, for the Generic Host, ASP.NET Core and Worker services |
 | 5 | Process | the first of `ASPNETCORE_ENVIRONMENT`, `DOTNET_ENVIRONMENT` or `AZURE_FUNCTIONS_ENVIRONMENT` that is set |
 

@@ -71,7 +71,7 @@ Inject `ExceptionlessClient` anywhere the DI container is available. Use it for 
 
 ## Deployment Environment
 
-The host's `IHostEnvironment.EnvironmentName` becomes the client's deployment environment when none is configured. The `AddExceptionless` overloads, `UseExceptionless()` and `ExceptionlessLifetimeService` all apply it. To use a different name, set `Exceptionless:Environment` in configuration or call `c.SetEnvironment(...)` in the configure callback. See `client-configuration-runtime-settings.md` for the full order.
+The host's `IHostEnvironment.EnvironmentName` becomes the client's deployment environment when none is configured. The `AddExceptionless` overloads, `UseExceptionless()` and `ExceptionlessLifetimeService` apply it. The exception is `services.AddExceptionless(client)`, which only registers your client: also call `UseExceptionless()`, or set the environment on the client. To use a different name, set `Exceptionless:Environment` in configuration or call `c.SetEnvironment(...)` in the configure callback. See `client-configuration-runtime-settings.md` for the full order.
 
 ## Shutdown Behavior
 

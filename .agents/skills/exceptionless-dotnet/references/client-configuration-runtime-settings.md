@@ -25,11 +25,12 @@ The first match in this order wins:
 
 1. **Per event:** `builder.SetEnvironment("staging")`.
 2. **Code:** `config.SetEnvironment("production")` / `config.Environment`.
-3. **Configuration** (last source read wins):
-   - `Exceptionless:Environment` (IConfiguration or app setting)
-   - `Exceptionless__Environment` env var
+3. **Configuration** (read in this order, and the last one that is set wins):
+   - `Exceptionless:Environment` in IConfiguration
    - `[assembly: Exceptionless(..., Environment = "...")]`
    - `<exceptionless environment="..." />`
+   - `Exceptionless:Environment` app setting
+   - `Exceptionless__Environment` env var
 4. **Host:** `IHostEnvironment.EnvironmentName`. Applied by the hosting, ASP.NET Core and lifetime-service integrations.
 5. **Process:** the first of `ASPNETCORE_ENVIRONMENT`, `DOTNET_ENVIRONMENT` or `AZURE_FUNCTIONS_ENVIRONMENT` that is set.
 
