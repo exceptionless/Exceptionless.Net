@@ -8,14 +8,16 @@ namespace Exceptionless.Tests.Plugins {
         public void GetCollectionHashCode_WithAnyItemOrder_MatchesOriginalSortedFold() {
             // Arrange
             int?[] values = { null, 3, -42, 3, int.MaxValue, int.MinValue };
+            var collections = Enumerable.Range(0, values.Length + 1).Select(count => values.Take(count).ToList()).ToList();
+            var expected = collections.Select(items => OriginalHash<int?>(items.Where(i => i.HasValue).Select(i => i.GetHashCode()))).ToList();
 
-            // Act & Assert
-            for (int count = 0; count <= values.Length; count++) {
-                var items = values.Take(count).ToList();
-                int expected = OriginalHash<int?>(items.Where(i => i.HasValue).Select(i => i.GetHashCode()));
-                Assert.Equal(expected, items.GetCollectionHashCode());
-                Assert.Equal(expected, items.AsEnumerable().Reverse().GetCollectionHashCode());
-            }
+            // Act
+            var hashes = collections.Select(items => items.GetCollectionHashCode()).ToList();
+            var reversedHashes = collections.Select(items => items.AsEnumerable().Reverse().GetCollectionHashCode()).ToList();
+
+            // Assert
+            Assert.Equal(expected, hashes);
+            Assert.Equal(expected, reversedHashes);
         }
 
         [Fact]
@@ -23,15 +25,20 @@ namespace Exceptionless.Tests.Plugins {
             // Arrange
             var excluded = new HashSet<string> { "skip" };
             var data = new Dictionary<string, string> { ["skip"] = "ignored" };
+            var expected = new List<int> { OriginalHash<string>(new int[0]) };
 
-            // Act & Assert
-            Assert.Equal(OriginalHash<string>(new int[0]), data.GetCollectionHashCode(excluded));
+            // Act
+            var actual = new List<int> { data.GetCollectionHashCode(excluded) };
             foreach (string key in new[] { "a", "b", "c", "a", "d", "e" }) {
-                data[key] = key == "a" && data.ContainsKey(key) ? "changed" : null;
-                var hashes = data.Where(p => p.Key != "skip")
+                data[key] = string.Equals(key, "a") && data.ContainsKey(key) ? "changed" : null;
+                var hashes = data.Where(p => !string.Equals(p.Key, "skip"))
                     .Select(p => unchecked(p.Key.GetHashCode() * 397 ^ (p.Value?.GetHashCode() ?? 0)));
-                Assert.Equal(OriginalHash<string>(hashes), data.GetCollectionHashCode(excluded));
+                expected.Add(OriginalHash<string>(hashes));
+                actual.Add(data.GetCollectionHashCode(excluded));
             }
+
+            // Assert
+            Assert.Equal(expected, actual);
         }
 
         private static int OriginalHash<T>(IEnumerable<int> hashes) {

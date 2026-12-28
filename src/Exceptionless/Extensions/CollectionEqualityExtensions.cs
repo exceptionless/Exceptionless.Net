@@ -84,9 +84,9 @@ namespace Exceptionless {
             private List<int> _items;
 
             public void Add(int hash, int capacity) {
-                if (_count == 0)
+                if (_count is 0)
                     _first = hash;
-                else if (_count == 1)
+                else if (_count is 1)
                     _second = hash;
                 else {
                     _items ??= new List<int>(System.Math.Max(4, capacity)) { _first, _second };
@@ -97,11 +97,11 @@ namespace Exceptionless {
             }
 
             public int Combine(int seed) {
-                if (_count == 0)
+                if (_count is 0)
                     return seed;
-                if (_count == 1)
+                if (_count is 1)
                     return Append(seed, _first);
-                if (_count == 2)
+                if (_count is 2)
                     return _first <= _second ? Append(Append(seed, _first), _second) : Append(Append(seed, _second), _first);
 
                 _items.Sort();
@@ -119,7 +119,7 @@ namespace Exceptionless {
         public static int GetCollectionHashCode<T>(this IEnumerable<T> source) {
             int seed = HashSeed<T>.Value;
             int count = (source as ICollection<T>)?.Count ?? -1;
-            if (count == 0)
+            if (count is 0)
                 return seed;
 
             var hashes = new SortedHashes();
@@ -137,7 +137,7 @@ namespace Exceptionless {
         public static int GetCollectionHashCode<TValue>(this IDictionary<string, TValue> source, ISet<string> exclusions = null) {
             int seed = HashSeed<TValue>.Value;
             int count = source.Count;
-            if (count == 0)
+            if (count is 0)
                 return seed;
 
             var hashes = new SortedHashes();
