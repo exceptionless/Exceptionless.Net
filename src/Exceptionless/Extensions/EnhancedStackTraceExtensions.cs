@@ -42,12 +42,12 @@ namespace System.Diagnostics {
         private static bool IsRepeated(StackFrame previous, StackFrame current) {
             if (previous.GetFileLineNumber() != current.GetFileLineNumber() ||
                 previous.GetFileColumnNumber() != current.GetFileColumnNumber() ||
-                previous.GetFileName() != current.GetFileName())
+                !String.Equals(previous.GetFileName(), current.GetFileName()))
                 return false;
 
             var first = previous.GetMethod();
             var second = current.GetMethod();
-            return first == second || first.Name == second.Name &&
+            return first == second || String.Equals(first.Name, second.Name) &&
                 GetMethodDisplayString(first).IsSequentialEquivalent(GetMethodDisplayString(second));
         }
     }
