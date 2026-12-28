@@ -21,6 +21,7 @@ namespace Exceptionless.Tests.Queue {
 
         [Fact]
         public async Task ProcessAsync_RequestEntityTooLarge_RetriesWithSmallerBatches() {
+            // Arrange
             var submissionClient = new MaxBatchSizeSubmissionClient(10);
             using var client = new ExceptionlessClient(c => {
                 c.UseLogger(new XunitExceptionlessLog(_writer) { MinimumLogLevel = LogLevel.Trace });
@@ -33,8 +34,10 @@ namespace Exceptionless.Tests.Queue {
             for (int i = 0; i < 50; i++)
                 queue.Enqueue(new Event { Type = Event.KnownTypes.Log, Message = i.ToString() });
 
+            // Act
             await queue.ProcessAsync();
 
+            // Assert
             Assert.Equal(50, submissionClient.SubmittedEvents.Count);
             Assert.Equal(50, submissionClient.SubmittedEvents.Distinct().Count());
             Assert.All(submissionClient.SubmittedBatchSizes, size => Assert.InRange(size, 1, 10));

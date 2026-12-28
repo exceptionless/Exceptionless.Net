@@ -16,8 +16,13 @@ namespace Exceptionless.Tests.Plugins {
         [InlineData(120, 120)]
         [InlineData(300, 300)]
         public void Constructor_WithInterval_UsesIntervalWhenAtLeastThirtySeconds(int? seconds, int expectedSeconds) {
-            using var plugin = new HeartbeatPlugin(seconds.HasValue ? TimeSpan.FromSeconds(seconds.Value) : (TimeSpan?)null);
+            // Arrange
+            var interval = seconds.HasValue ? TimeSpan.FromSeconds(seconds.Value) : (TimeSpan?)null;
 
+            // Act
+            using var plugin = new HeartbeatPlugin(interval);
+
+            // Assert
             var field = typeof(HeartbeatPlugin).GetField("_interval", BindingFlags.NonPublic | BindingFlags.Instance);
             Assert.NotNull(field);
             Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), (TimeSpan)field.GetValue(plugin)!);

@@ -44,7 +44,7 @@ log4net filters first, Exceptionless filters second. Use log4net thresholds to k
 
 ## Shutdown
 
-Call `LogManager.Shutdown()` before the process exits. Closing an appender sends its queued events and waits up to 30 seconds for them. `LogManager.Flush(millisecondsTimeout)` sends them without closing the appender.
+Call `LogManager.Shutdown()` before the process exits. Closing an appender sends its queued events and waits up to 30 seconds for them. `LogManager.Flush(millisecondsTimeout)` sends them without closing the appender. It returns `false` when events are still queued or being uploaded.
 
 ## Best Practices
 

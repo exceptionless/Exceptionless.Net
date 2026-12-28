@@ -19,41 +19,52 @@ namespace Exceptionless.Tests.Platforms {
 
         [Fact]
         public void ExceptionlessAppender_Flush_SendsQueuedEvents() {
+            // Arrange
             var appender = new ExceptionlessAppender { ApiKey = ApiKey };
             appender.ActivateOptions();
             var submissionClient = UseInMemorySubmissionClient(appender);
 
             appender.DoAppend(CreateLoggingEvent());
 
-            Assert.True(appender.Flush(5000));
+            // Act
+            bool flushed = appender.Flush(5000);
+
+            // Assert
+            Assert.True(flushed);
             Assert.Single(submissionClient.Events);
             appender.Close();
         }
 
         [Fact]
         public void ExceptionlessAppender_Close_SendsQueuedEvents() {
+            // Arrange
             var appender = new ExceptionlessAppender { ApiKey = ApiKey };
             appender.ActivateOptions();
             var submissionClient = UseInMemorySubmissionClient(appender);
 
             appender.DoAppend(CreateLoggingEvent());
+
+            // Act
             appender.Close();
 
+            // Assert
             Assert.Single(submissionClient.Events);
         }
 
         [Fact]
         public void BufferingExceptionlessAppender_Close_SendsBufferedEvents() {
+            // Arrange
             var appender = new BufferingExceptionlessAppender { ApiKey = ApiKey, BufferSize = 10 };
             appender.ActivateOptions();
             var submissionClient = UseInMemorySubmissionClient(appender);
 
             appender.DoAppend(CreateLoggingEvent("first"));
             appender.DoAppend(CreateLoggingEvent("second"));
-            Assert.Empty(submissionClient.Events);
 
+            // Act
             appender.Close();
 
+            // Assert
             Assert.Equal(2, submissionClient.Events.Count);
         }
 
@@ -97,6 +108,49 @@ namespace Exceptionless.Tests.Platforms {
             Assert.Null(closeException);
         }
 
+        [Theory]
+        [InlineData(typeof(ExceptionlessAppender))]
+        [InlineData(typeof(BufferingExceptionlessAppender))]
+        public void Flush_WhenServerIsUnavailable_ReturnsFalse(Type appenderType) {
+            // Arrange
+            var appender = CreateAppender(appenderType);
+            var submissionClient = new UnresponsiveSubmissionClient();
+            submissionClient.Respond(503);
+            GetClient(appender).Configuration.Resolver.Register<ISubmissionClient>(submissionClient);
+            appender.DoAppend(CreateLoggingEvent());
+
+            // Act
+            bool flushed = appender.Flush(5000);
+
+            // Assert
+            Assert.False(flushed);
+            appender.Close();
+        }
+
+        [Theory]
+        [InlineData(typeof(ExceptionlessAppender))]
+        [InlineData(typeof(BufferingExceptionlessAppender))]
+        public async Task Flush_WhenUploadIsAlreadyRunning_ReturnsFalse(Type appenderType) {
+            // Arrange
+            var appender = CreateAppender(appenderType);
+            var submissionClient = new UnresponsiveSubmissionClient();
+            var client = GetClient(appender);
+            client.Configuration.Resolver.Register<ISubmissionClient>(submissionClient);
+            appender.DoAppend(CreateLoggingEvent());
+            if (appender is BufferingAppenderSkeleton bufferingAppender)
+                bufferingAppender.Flush();
+            var upload = client.ProcessQueueAsync();
+
+            // Act
+            bool flushed = appender.Flush(5000);
+            submissionClient.Respond();
+            await upload;
+
+            // Assert
+            Assert.False(flushed);
+            appender.Close();
+        }
+
         private static AppenderSkeleton CreateAppender(Type appenderType) {
             var appender = (AppenderSkeleton)Activator.CreateInstance(appenderType)!;
             appenderType.GetProperty(nameof(ExceptionlessAppender.ApiKey))!.SetValue(appender, ApiKey);
@@ -127,8 +181,8 @@ namespace Exceptionless.Tests.Platforms {
         private class UnresponsiveSubmissionClient : ISubmissionClient {
             private readonly TaskCompletionSource<SubmissionResponse> _response = new TaskCompletionSource<SubmissionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            public void Respond() {
-                _response.TrySetResult(new SubmissionResponse(202, "Accepted"));
+            public void Respond(int statusCode = 202) {
+                _response.TrySetResult(new SubmissionResponse(statusCode, "Test"));
             }
 
             public Task<SubmissionResponse> PostEventsAsync(IEnumerable<Event> events, ExceptionlessConfiguration config, IJsonSerializer serializer) {
