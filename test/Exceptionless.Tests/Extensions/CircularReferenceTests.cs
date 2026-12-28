@@ -60,7 +60,7 @@ namespace Exceptionless.Tests.Extensions {
             }
 
             // Act
-            events[0].GetHashCode();
+            _ = events[0].GetHashCode();
 
             // Assert
             Assert.InRange(values.Sum(value => value.HashCount), events.Length, 30000);
