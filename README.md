@@ -15,8 +15,9 @@ Refer to the Exceptionless documentation here: [Exceptionless Docs](https://exce
 ## Trimming and Native AOT
 
 Apps published with `PublishTrimmed` or `PublishAot` can use the `Exceptionless` package without a `TrimmerRootAssembly` entry.
-We test this with [a small app](test/Exceptionless.NativeAotTest/Program.cs) on Linux x64 and .NET 10. We have not tested the other
-Exceptionless packages, such as `Exceptionless.MessagePack` and `Exceptionless.AspNetCore`.
+Our Linux build runs [a small app](test/Exceptionless.NativeAotTest/Program.cs) that is published with `PublishAot` for Linux x64 and
+.NET 10. We only checked `PublishTrimmed` by hand, with the same app. We have not tested the other Exceptionless packages, such as
+`Exceptionless.MessagePack` and `Exceptionless.AspNetCore`.
 
 These limitations remain:
 
