@@ -119,8 +119,9 @@ namespace Exceptionless.Queue {
                         action = BatchAction.Release;
                     }
 
-                    bool suspendedByThisPass = _suspendProcessingUntil != suspendedUntil;
-                    if (action is BatchAction.Split && !suspendedByThisPass) {
+                    // An event handler or an overlapping pass can also suspend the queue. A batch that still needs splitting is then released.
+                    bool suspendedDuringPass = _suspendProcessingUntil != suspendedUntil;
+                    if (action is BatchAction.Split && !suspendedDuringPass) {
                         // Keep the original locks so splitting doesn't consume another queue attempt.
                         int midpoint = batch.Count / 2;
                         pendingBatches ??= new();
@@ -136,7 +137,7 @@ namespace Exceptionless.Queue {
 
                     // An explicit flush while suspended still finishes the batch it started.
                     bool hasPendingBatches = pendingBatches?.Count > 0;
-                    if (action is not BatchAction.Delete || suspendedByThisPass || (IsQueueProcessingSuspended && !hasPendingBatches))
+                    if (action is not BatchAction.Delete || suspendedDuringPass || (IsQueueProcessingSuspended && !hasPendingBatches))
                         break;
 
                     if (hasPendingBatches) {

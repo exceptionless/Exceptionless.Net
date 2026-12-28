@@ -19,6 +19,42 @@ namespace Exceptionless.Tests.Queue {
         private readonly List<string[]> _requests = new List<string[]>();
         private readonly List<EventsPostedEventArgs> _posted = new List<EventsPostedEventArgs>();
 
+        [Theory]
+        [InlineData(400, 0, 10)]
+        [InlineData(401, 0, 10)]
+        [InlineData(402, 0, 0)]
+        [InlineData(404, 0, 10)]
+        [InlineData(500, 50, 10)]
+        [InlineData(503, 50, 10)]
+        public async Task ProcessAsync_WhenServerRejectsBatch_StopsAndKeepsRetryableEvents(int statusCode, int expectedReleased, int expectedUntouched) {
+            // Arrange
+            using var queue = CreateQueue(60, _ => statusCode);
+
+            // Act
+            await queue.ProcessAsync();
+
+            // Assert
+            Assert.Equal(50, Assert.Single(_requests).Length);
+            Assert.True(queue.IsQueueProcessingSuspended);
+            Assert.Equal(expectedReleased, _storage.GetObjectList("*.1.json").Count());
+            Assert.Equal(expectedUntouched, _storage.GetObjectList("*.0.json").Count());
+            Assert.Equal(expectedReleased + expectedUntouched, _storage.Count);
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenHandlerSuspendsQueueAfterTooLargeBatch_ReleasesTheBatch() {
+            // Arrange
+            using var queue = CreateQueue(4, batch => batch.Length is 4 ? 413 : 200);
+            queue.EventsPosted += (_, _) => queue.SuspendProcessing();
+
+            // Act
+            await queue.ProcessAsync();
+
+            // Assert
+            Assert.Single(_requests);
+            AssertReleased(_requests[0]);
+        }
+
         [Fact]
         public async Task ProcessAsync_WhenBatchIsTooLarge_RetriesHalvesInOnePass() {
             // Arrange
