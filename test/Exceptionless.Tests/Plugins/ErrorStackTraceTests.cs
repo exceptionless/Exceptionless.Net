@@ -170,7 +170,7 @@ namespace Exceptionless.Tests.Plugins {
 
         [MethodImpl(KeepFrame)]
         private static void Recurse(int remaining) {
-            if (remaining == 0)
+            if (remaining is 0)
                 throw new InvalidOperationException();
 
             Recurse(remaining - 1);
