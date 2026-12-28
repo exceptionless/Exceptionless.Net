@@ -1,4 +1,5 @@
-﻿using System.Collections;
+﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -247,6 +248,7 @@ namespace Exceptionless {
 
         // Lists that describe their own schema can't be identified by their items alone. For example, enumerating a
         // Json.NET JObject loses the property names, so { "a": 1 } and { "b": 1 } would look the same.
-        private static bool IsList(object value) => value is IList && !(value is ITypedList);
+        // Enumerating a multidimensional array loses its shape in the same way.
+        private static bool IsList(object value) => value is IList && !(value is ITypedList) && !(value is Array array && array.Rank > 1);
     }
 }

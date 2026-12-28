@@ -173,6 +173,22 @@ namespace Exceptionless.Tests.Extensions {
             Assert.Equal(firstHash, secondHash);
         }
 
+        [Fact]
+        public void GetHashCode_MultidimensionalArraysWithDifferentShapes_OnlyGroupsEqualValues() {
+            // Arrange
+            var row = new[,] { { 1, 2 } };
+            var column = new[,] { { 1 }, { 2 } };
+            var requests = new[] { row, row, column }.Select(CreateRequestInfoWithData).ToArray();
+
+            // Act
+            int distinctHashes = requests.Select(r => r.GetHashCode()).Distinct().Count();
+            int distinctRequests = requests.Distinct().Count();
+
+            // Assert
+            Assert.Equal(2, distinctHashes);
+            Assert.Equal(2, distinctRequests);
+        }
+
         [Theory]
         [InlineData(1000, 1)]
         [InlineData(1001, 2)]
