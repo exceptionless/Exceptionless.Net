@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using Exceptionless.Dependency;
 using Exceptionless.Models;
@@ -84,12 +85,14 @@ namespace Exceptionless.MessagePack.Tests {
             Assert.Equal("test", result.MachineName);
         }
 
-        [Fact]
-        public void Deserialize_ProcessArchitectureIsInteger_ReturnsArchitecture() {
+        [Theory]
+        [InlineData(Architecture.Arm64)]
+        [InlineData((byte)Architecture.Arm64)]
+        public void Deserialize_ProcessArchitectureIsInteger_ReturnsArchitecture(object value) {
             // Arrange
-            // Older versions stored the enum value, which is written as an integer.
+            // Older versions stored the enum value, which is written as an integer. Its size depends on the version.
             var info = new EnvironmentInfo { MachineName = "test" };
-            info.Data["ProcessArchitecture"] = Architecture.Arm64;
+            info.Data["ProcessArchitecture"] = value;
             info.Data["RuntimeFramework"] = ".NETCoreApp,Version=v10.0";
 
             // Act
@@ -98,6 +101,20 @@ namespace Exceptionless.MessagePack.Tests {
             // Assert
             Assert.Equal(Architecture.Arm64, result.Data["ProcessArchitecture"]);
             Assert.Equal(".NETCoreApp,Version=v10.0", result.Data["RuntimeFramework"]);
+            Assert.Equal("test", result.MachineName);
+        }
+
+        [Fact]
+        public void Deserialize_ProcessArchitectureIsTooLargeForEnum_ReturnsNumber() {
+            // Arrange
+            var info = new EnvironmentInfo { MachineName = "test" };
+            info.Data["ProcessArchitecture"] = Int64.MaxValue;
+
+            // Act
+            var result = RoundTrip(info);
+
+            // Assert
+            Assert.Equal(Int64.MaxValue, result.Data["ProcessArchitecture"]);
             Assert.Equal("test", result.MachineName);
         }
 
