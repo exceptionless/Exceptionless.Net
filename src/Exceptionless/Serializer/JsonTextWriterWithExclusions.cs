@@ -29,7 +29,9 @@ namespace Exceptionless.Serializer
                 bool isPastMaxDepth = !(isPrimitiveType ? CurrentDepth <= _maxDepth : CurrentDepth < _maxDepth);
                 if (isPastMaxDepth)
                     return false;
-            } catch (Exception) {}
+            } catch (Exception) {
+                // Write the property if the check itself fails, serialization must not fail because of it.
+            }
 
             return true;
         }
