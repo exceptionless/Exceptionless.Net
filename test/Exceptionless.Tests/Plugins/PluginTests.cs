@@ -113,6 +113,35 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
+        public void AddPlugin_WhenReplacingAPlugin_AddsTheNewPluginBeforeDisposingTheOldOne() {
+            // Arrange
+            var config = new ExceptionlessConfiguration(DependencyResolver.CreateDefault());
+            int? priorityDuringDispose = null;
+            config.AddPlugin("plugin", 1, _ => new DisposeCallbackPlugin(() => priorityDuringDispose = config.Plugins.SingleOrDefault(p => String.Equals(p.Key, "plugin"))?.Priority));
+            _ = config.Plugins.Single(p => String.Equals(p.Key, "plugin")).Plugin; // A plugin is only disposed after it was created.
+
+            // Act
+            config.AddPlugin("plugin", 2, ctx => { });
+
+            // Assert
+            Assert.Equal(2, priorityDuringDispose);
+        }
+
+        private class DisposeCallbackPlugin : IEventPlugin, IDisposable {
+            private readonly Action _onDispose;
+
+            public DisposeCallbackPlugin(Action onDispose) {
+                _onDispose = onDispose;
+            }
+
+            public void Run(EventPluginContext context) {}
+
+            public void Dispose() {
+                _onDispose();
+            }
+        }
+
+        [Fact]
         public void AddPlugin_WithNullPlugin_ThrowsAndKeepsTheExistingPlugin() {
             // Arrange
             var config = new ExceptionlessConfiguration(DependencyResolver.CreateDefault());
