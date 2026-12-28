@@ -58,6 +58,37 @@ namespace Exceptionless.Tests.Storage {
             }
         }
 
+        [Fact]
+        public async Task ProcessAsync_WhenPassLocksExpireDuringStaleLockLookup_SendsEventsOnce() {
+            // Arrange
+            string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try {
+                var resolver = new DefaultDependencyResolver();
+                resolver.Register<IStorageSerializer, DefaultJsonSerializer>();
+                resolver.Register<IExceptionlessLog, NullExceptionlessLog>();
+                var storage = new LockLookupFolderObjectStorage(resolver, folder);
+                var client = new SlowSubmissionClient();
+                using var queue = CreateQueue(storage, client);
+                EnqueueOldEvents(storage, queue, 8);
+
+                Task slowPass = null;
+                storage.BeforeLockLookup = () => {
+                    slowPass = queue.ProcessAsync();
+                    SetLockTime(storage, DateTimeOffset.UtcNow.AddHours(-2));
+                };
+
+                // Act
+                var pass = queue.ProcessAsync();
+                client.CompleteFirstRequest();
+                await Task.WhenAll(pass, slowPass);
+
+                // Assert
+                Assert.Equal(Enumerable.Range(0, 8).Select(i => i.ToString()), client.SentMessages.OrderBy(m => m));
+            } finally {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+
         private class LockLookupFolderObjectStorage : FolderObjectStorage, IObjectStorage {
             private Action _beforeLockLookup;
 
@@ -66,7 +97,7 @@ namespace Exceptionless.Tests.Storage {
             public Action BeforeLockLookup { set { _beforeLockLookup = value; } }
 
             IEnumerable<ObjectInfo> IObjectStorage.GetObjectList(string searchPattern, int? limit, DateTime? maxCreatedDate) {
-                if (searchPattern != null && searchPattern.EndsWith(".x"))
+                if (searchPattern != null && searchPattern.Contains(".x"))
                     Interlocked.Exchange(ref _beforeLockLookup, null)?.Invoke();
 
                 return GetObjectList(searchPattern, limit, maxCreatedDate);

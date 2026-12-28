@@ -142,7 +142,8 @@ namespace Exceptionless.Queue {
             }
         }
 
-        // Locks held by a running pass can look stale, so only a pass that is running alone may release them.
+        // A running pass can hold its locks past the maximum age, for example when the computer sleeps during a request,
+        // so only a pass that is running alone may release them.
         // Overlapping passes still send unlocked events, which a flush at shutdown relies on.
         private void ReleaseStaleLocks(string queueName) {
             var staleLocks = _storage.GetStaleLocks(queueName);
