@@ -141,6 +141,7 @@ The default `DuplicateCheckerPlugin` runs late in the local pipeline. Exceptionl
 
 ## Upgrade Notes
 
+- From 6.x: the JSON serializer is System.Text.Json. Members of custom objects are sent in snake case (`OrderTotal` becomes `order_total`), and dictionary keys keep their spelling. `ExceptionlessIgnore`, `IgnoreDataMember`, `NonSerialized`, and members of a `DataContract` type without `DataMember` are still left out. `ShouldSerialize*` methods, `*Specified` properties, `ISerializable`, `TypeConverter`, `EnumMember`, and `DataMember` names are ignored. System.Text.Json attributes now apply.
 - From 5.x: known Exceptionless models serialize with snake case while custom data preserves user casing; empty collections/dictionaries are preserved.
 - From 4.x: synchronous queue/submission APIs moved to async names such as `ProcessQueueAsync`, `ShutdownAsync`, `SubmitSessionEndAsync`, and `SettingsManager.UpdateSettingsAsync`.
 - Replace old deferred queue processing helpers with an async-disposable scope calling `ProcessQueueAsync`.

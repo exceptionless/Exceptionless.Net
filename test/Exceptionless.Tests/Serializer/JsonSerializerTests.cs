@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -101,6 +102,8 @@ namespace Exceptionless.Tests.Serializer {
             Assert.Equal("visible", document.RootElement.GetProperty("public_field").GetString());
             Assert.False(document.RootElement.TryGetProperty("ignored_field", out _));
             Assert.False(document.RootElement.TryGetProperty("ignored_property", out _));
+            Assert.False(document.RootElement.TryGetProperty("ignored_data_member", out _));
+            Assert.False(document.RootElement.TryGetProperty("non_serialized_field", out _));
         }
 
         private sealed class LegacyIgnoreFixture {
@@ -111,6 +114,118 @@ namespace Exceptionless.Tests.Serializer {
 
             [ExceptionlessIgnore]
             public string IgnoredProperty { get; set; } = "synthetic property";
+
+            [IgnoreDataMember]
+            public string IgnoredDataMember { get; set; } = "synthetic data member";
+
+            [NonSerialized]
+            public string NonSerializedField = "synthetic non-serialized field";
+        }
+
+        [Fact]
+        public void Serialize_DataContract_OmitsMembersWithoutDataMember() {
+            // Arrange
+            var value = new DataContractFixture();
+
+            // Act
+            string json = GetSerializer().Serialize(value);
+
+            // Assert
+            Assert.Equal("{\"visible\":\"visible\"}", json);
+        }
+
+        [DataContract]
+        private sealed class DataContractFixture {
+            [DataMember]
+            public string Visible { get; set; } = "visible";
+
+            public string NotAMember { get; set; } = "synthetic secret";
+        }
+
+        public static TheoryData<string> UnsupportedValues => new TheoryData<string> { "type", "pointer", "grid", "ambiguous names" };
+
+        [Theory]
+        [MemberData(nameof(UnsupportedValues))]
+        public void Serialize_EventsWithUnsupportedValue_OmitsOnlyThatValue(string kind) {
+            // Arrange
+            object unsupported = kind switch {
+                "type" => typeof(string),
+                "pointer" => new IntPtr(5),
+                "grid" => new[,] { { 1, 2 } },
+                _ => new { Name = "a", name = "b" }
+            };
+
+            var events = new List<Event> {
+                new Event { Message = "first", Data = { ["direct"] = unsupported, ["model"] = new { Value = unsupported, Kept = 1 }, ["last"] = "kept" } },
+                new Event { Message = "second" }
+            };
+
+            // Act
+            string json = GetSerializer().Serialize(events);
+
+            // Assert
+            using var document = JsonDocument.Parse(json);
+            var data = document.RootElement[0].GetProperty("data");
+            Assert.Equal("{\"model\":{\"kept\":1},\"last\":\"kept\"}", data.GetRawText());
+            Assert.Equal("second", document.RootElement[1].GetProperty("message").GetString());
+        }
+
+        [Fact]
+        public void Serialize_NonFiniteNumbers_WritesNamedLiterals() {
+            // Arrange
+            var data = new DataDictionary { ["ratio"] = Double.NaN, ["limit"] = Single.PositiveInfinity };
+
+            // Act
+            string json = GetSerializer().Serialize(data);
+
+            // Assert
+            Assert.Equal("{\"ratio\":\"NaN\",\"limit\":\"Infinity\"}", json);
+        }
+
+        [Fact]
+        public void Serialize_EnumerableThatThrows_KeepsItemsReadBeforeTheError() {
+            // Arrange
+            static IEnumerable<int> GetValues() {
+                yield return 1;
+                throw new InvalidOperationException("Synthetic enumeration failure.");
+            }
+
+            // Act
+            string json = GetSerializer().Serialize(new { Values = GetValues(), Last = "kept" });
+
+            // Assert
+            Assert.Equal("{\"values\":[1],\"last\":\"kept\"}", json);
+        }
+
+        [Fact]
+        public void Serialize_ExpandoObjectWithCycle_OmitsOnlyBackReference() {
+            // Arrange
+            IDictionary<string, object> value = new System.Dynamic.ExpandoObject();
+            value["Name"] = "root";
+            value["Self"] = value;
+            value["Last"] = "kept";
+
+            // Act
+            string json = GetSerializer().Serialize(new { Value = value });
+
+            // Assert
+            Assert.Equal("{\"value\":{\"Name\":\"root\",\"Last\":\"kept\"}}", json);
+        }
+
+        [Fact]
+        public void Serialize_UnlimitedDepth_TruncatesWhereTheWriterStops() {
+            // Arrange
+            var root = new NestedModel { Message = "root" };
+            var current = root;
+            for (int index = 0; index < 100; index++)
+                current = current.Nested = new NestedModel { Message = "nested" };
+
+            // Act
+            string json = GetSerializer().Serialize(root, maxDepth: 0);
+
+            // Assert
+            using var document = JsonDocument.Parse(json);
+            Assert.Equal("root", document.RootElement.GetProperty("message").GetString());
         }
 
         [Fact]

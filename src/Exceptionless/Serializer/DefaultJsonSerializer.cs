@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,6 +13,9 @@ using Exceptionless.Json;
 
 namespace Exceptionless.Serializer {
     public class DefaultJsonSerializer : IJsonSerializer, IStorageSerializer {
+        // System.Text.Json fails on values nested 64 levels deep, so stop one level earlier.
+        private const int MaxSupportedDepth = 63;
+
         private readonly JsonSerializerOptions _serializerOptions;
 
         public DefaultJsonSerializer() {
@@ -23,7 +27,7 @@ namespace Exceptionless.Serializer {
                 PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
                 PropertyNameCaseInsensitive = true,
                 IncludeFields = true,
-                NumberHandling = JsonNumberHandling.AllowReadingFromString,
+                NumberHandling = JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.AllowNamedFloatingPointLiterals,
                 TypeInfoResolver = typeInfoResolver
             };
 
@@ -36,11 +40,30 @@ namespace Exceptionless.Serializer {
             if (typeInfo.Kind is not JsonTypeInfoKind.Object)
                 return;
 
+            bool isDataContract = IsDataContract(typeInfo.Type);
             for (int index = typeInfo.Properties.Count - 1; index >= 0; index--) {
-                var property = typeInfo.Properties[index];
-                if (property.AttributeProvider?.IsDefined(typeof(ExceptionlessIgnoreAttribute), inherit: true) is true)
+                if (IsLegacyIgnoredMember(typeInfo.Properties[index].AttributeProvider, isDataContract))
                     typeInfo.Properties.RemoveAt(index);
             }
+        }
+
+        private static bool IsLegacyIgnoredMember(ICustomAttributeProvider member, bool isDataContract) {
+            if (member == null)
+                return false;
+
+            return member.IsDefined(typeof(ExceptionlessIgnoreAttribute), inherit: true)
+                || member.IsDefined(typeof(IgnoreDataMemberAttribute), inherit: true)
+                || member is FieldInfo { IsNotSerialized: true }
+                || (isDataContract && !member.IsDefined(typeof(DataMemberAttribute), inherit: true));
+        }
+
+        private static bool IsDataContract(Type type) {
+            for (var current = type; current != null; current = current.BaseType) {
+                if (current.IsDefined(typeof(DataContractAttribute), inherit: false))
+                    return true;
+            }
+
+            return false;
         }
 
         public virtual void Serialize<T>(T data, Stream outputStream) {
@@ -55,8 +78,13 @@ namespace Exceptionless.Serializer {
             if (data == null)
                 return;
 
-            using (var writer = new Utf8JsonWriter(outputStream)) {
-                WriteValue(writer, data, data.GetType(), null, false, 10, 0, true, new Stack<object>());
+            // Finish the JSON before touching the stream, so a serialization error can't leave a partial file behind.
+            using (var buffer = new System.IO.MemoryStream()) {
+                using (var writer = new Utf8JsonWriter(buffer)) {
+                    WriteValue(writer, null, data, data.GetType(), null, false, 10, 0, true, new Stack<object>());
+                }
+
+                buffer.WriteTo(outputStream);
             }
         }
 
@@ -70,15 +98,15 @@ namespace Exceptionless.Serializer {
             if (model == null)
                 return null;
 
-            if (maxDepth < 1)
-                maxDepth = Int32.MaxValue;
+            if (maxDepth < 1 || maxDepth > MaxSupportedDepth)
+                maxDepth = MaxSupportedDepth;
 
             bool hasExclusions = exclusions != null && exclusions.Length > 0;
 
             try {
                 using (var stream = new System.IO.MemoryStream()) {
                     using (var writer = new Utf8JsonWriter(stream)) {
-                        WriteValue(writer, model, model.GetType(), exclusions, hasExclusions, maxDepth, 0, continueOnSerializationError, new Stack<object>());
+                        WriteValue(writer, null, model, model.GetType(), exclusions, hasExclusions, maxDepth, 0, continueOnSerializationError, new Stack<object>());
                     }
 
                     return Encoding.UTF8.GetString(stream.ToArray());
@@ -88,72 +116,98 @@ namespace Exceptionless.Serializer {
             }
         }
 
-        private void WriteValue(Utf8JsonWriter writer, object value, Type type, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth, bool continueOnSerializationError, Stack<object> ancestors) {
+        /// <summary>
+        /// Writes a value, preceded by its property name when it has one. Everything that depends on the value's type runs
+        /// before the first token is written, so a value that cannot be serialized leaves the JSON valid.
+        /// </summary>
+        private void WriteValue(Utf8JsonWriter writer, string name, object value, Type type, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth, bool continueOnSerializationError, Stack<object> ancestors) {
             if (value == null) {
+                WriteName(writer, name);
                 writer.WriteNullValue();
                 return;
             }
 
             // For primitive-like types, serialize directly
             if (IsPrimitiveType(type)) {
+                WriteName(writer, name);
                 JsonSerializer.Serialize(writer, value, type, _serializerOptions);
                 return;
             }
 
             if (value is JsonElement element) {
+                if (IsStructuredJson(element) && currentDepth >= maxDepth)
+                    return;
+
+                WriteName(writer, name);
                 WriteJsonElement(writer, element, exclusions, hasExclusions, maxDepth, currentDepth);
                 return;
             }
 
             // Check if we're past max depth for complex types
-            if (currentDepth >= maxDepth) {
+            if (currentDepth >= maxDepth)
                 return;
-            }
 
             ancestors.Push(value);
             try {
-                WriteComplexValue(writer, value, type, exclusions, hasExclusions, maxDepth, currentDepth, continueOnSerializationError, ancestors);
+                WriteComplexValue(writer, name, value, type, exclusions, hasExclusions, maxDepth, currentDepth, continueOnSerializationError, ancestors);
             } finally {
                 ancestors.Pop();
             }
         }
 
-        private void WriteComplexValue(Utf8JsonWriter writer, object value, Type type, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth, bool continueOnSerializationError, Stack<object> ancestors) {
-            // Handle dictionaries (non-generic IDictionary)
-            if (value is IDictionary dict) {
-                writer.WriteStartObject();
-                foreach (DictionaryEntry entry in dict) {
-                    string key = entry.Key?.ToString() ?? "";
-                    if ((hasExclusions && key.AnyWildcardMatches(exclusions, ignoreCase: true)) || IsAncestor(entry.Value, ancestors))
-                        continue;
+        /// <summary>
+        /// Writes a nested value. When errors are ignored, a value that cannot be serialized is left out and its siblings are kept.
+        /// </summary>
+        private void WriteChild(Utf8JsonWriter writer, string name, object value, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth, bool continueOnSerializationError, Stack<object> ancestors) {
+            int depth = writer.CurrentDepth;
+            try {
+                WriteValue(writer, name, value, value?.GetType(), exclusions, hasExclusions, maxDepth, currentDepth, continueOnSerializationError, ancestors);
+            } catch (Exception) when (continueOnSerializationError && writer.CurrentDepth == depth) { }
+        }
 
-                    if (dict is Models.DataDictionary dataDictionary && dataDictionary.IsRawJson(entry.Value) && entry.Value is string rawJson) {
-                        if (currentDepth + 1 >= maxDepth)
-                            continue;
+        private static void WriteName(Utf8JsonWriter writer, string name) {
+            if (name != null)
+                writer.WritePropertyName(name);
+        }
 
-                        using (var document = JsonDocument.Parse(rawJson)) {
-                            writer.WritePropertyName(key);
-                            WriteJsonElement(writer, document.RootElement, exclusions, hasExclusions, maxDepth, currentDepth + 1);
+        private void WriteComplexValue(Utf8JsonWriter writer, string name, object value, Type type, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth, bool continueOnSerializationError, Stack<object> ancestors) {
+            // Write dictionary entries one at a time. ExpandoObject only implements the generic interface.
+            if (value is IDictionary || value is IEnumerable<KeyValuePair<string, object>>) {
+                var entries = value is IDictionary dictionary ? dictionary.GetEnumerator() : ((IEnumerable)value).GetEnumerator();
+                try {
+                    WriteName(writer, name);
+                    writer.WriteStartObject();
+                    while (TryReadNext(entries, continueOnSerializationError, out object entry)) {
+                        string key;
+                        object entryValue;
+                        if (entries is IDictionaryEnumerator dictionaryEntries) {
+                            key = dictionaryEntries.Key?.ToString() ?? "";
+                            entryValue = dictionaryEntries.Value;
+                        } else {
+                            var pair = (KeyValuePair<string, object>)entry;
+                            key = pair.Key ?? "";
+                            entryValue = pair.Value;
                         }
 
-                        continue;
-                    }
-
-                    if (entry.Value == null) {
-                        writer.WritePropertyName(key);
-                        writer.WriteNullValue();
-                    } else {
-                        Type entryType = entry.Value.GetType();
-                        // Skip complex values that would exceed max depth
-                        if (!IsPrimitiveType(entryType) && currentDepth + 1 >= maxDepth)
+                        if ((hasExclusions && key.AnyWildcardMatches(exclusions, ignoreCase: true)) || IsAncestor(entryValue, ancestors))
                             continue;
 
-                        writer.WritePropertyName(key);
-                        WriteValue(writer, entry.Value, entryType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
+                        if (value is Models.DataDictionary data && data.IsRawJson(entryValue) && TryParseJson((string)entryValue, out var document)) {
+                            using (document) {
+                                WriteChild(writer, key, document.RootElement, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
+                            }
+
+                            continue;
+                        }
+
+                        WriteChild(writer, key, entryValue, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
                     }
+
+                    writer.WriteEndObject();
+                } finally {
+                    (entries as IDisposable)?.Dispose();
                 }
 
-                writer.WriteEndObject();
                 return;
             }
 
@@ -161,29 +215,32 @@ namespace Exceptionless.Serializer {
             if (typeInfo.Kind is JsonTypeInfoKind.Dictionary or JsonTypeInfoKind.None) {
                 // Preserve custom converters and generic dictionary shapes, then filter their JSON.
                 var serializedValue = JsonSerializer.SerializeToElement(value, type, _serializerOptions);
+                WriteName(writer, name);
                 WriteJsonElement(writer, serializedValue, exclusions, hasExclusions, maxDepth, currentDepth);
                 return;
             }
 
             // Apply the same exclusions and depth limits inside arrays and lists.
             if (typeInfo.Kind is JsonTypeInfoKind.Enumerable && value is IEnumerable values) {
-                writer.WriteStartArray();
-                foreach (object item in values) {
-                    if (IsAncestor(item, ancestors))
-                        continue;
+                var enumerator = values.GetEnumerator();
+                try {
+                    WriteName(writer, name);
+                    writer.WriteStartArray();
+                    while (TryReadNext(enumerator, continueOnSerializationError, out object item)) {
+                        if (!IsAncestor(item, ancestors))
+                            WriteChild(writer, null, item, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
+                    }
 
-                    Type itemType = item?.GetType();
-                    if (itemType != null && !IsPrimitiveType(itemType) && currentDepth + 1 >= maxDepth)
-                        continue;
-
-                    WriteValue(writer, item, itemType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
+                    writer.WriteEndArray();
+                } finally {
+                    (enumerator as IDisposable)?.Dispose();
                 }
 
-                writer.WriteEndArray();
                 return;
             }
 
             // Write object with property filtering
+            WriteName(writer, name);
             writer.WriteStartObject();
             foreach (var prop in typeInfo.Properties) {
                 if (prop.Get == null)
@@ -204,29 +261,38 @@ namespace Exceptionless.Serializer {
                 if (IsAncestor(propValue, ancestors))
                     continue;
 
-                Type propType = propValue?.GetType() ?? prop.PropertyType;
-                bool isPrimitive = IsPrimitiveType(propType);
+                // A null reference to a complex type is left out at the depth limit, like the object it stands for.
+                if (propValue == null && currentDepth + 1 >= maxDepth && !IsPrimitiveType(prop.PropertyType))
+                    continue;
 
-                // Depth check: primitives at <= maxDepth, complex at < maxDepth
-                if (isPrimitive) {
-                    if (currentDepth + 1 > maxDepth)
-                        continue;
-                } else {
-                    if (currentDepth + 1 >= maxDepth)
-                        continue;
-                }
-
-                writer.WritePropertyName(prop.Name);
-                if (propValue == null) {
-                    writer.WriteNullValue();
-                } else if (isPrimitive) {
-                    JsonSerializer.Serialize(writer, propValue, propType, _serializerOptions);
-                } else {
-                    WriteValue(writer, propValue, propType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
-                }
+                WriteChild(writer, prop.Name, propValue, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
             }
 
             writer.WriteEndObject();
+        }
+
+        private static bool TryReadNext(IEnumerator enumerator, bool continueOnSerializationError, out object current) {
+            current = null;
+            try {
+                if (!enumerator.MoveNext())
+                    return false;
+
+                current = enumerator.Current;
+                return true;
+            } catch (Exception) when (continueOnSerializationError) {
+                return false;
+            }
+        }
+
+        private static bool TryParseJson(string json, out JsonDocument document) {
+            try {
+                document = JsonDocument.Parse(json);
+                return true;
+            } catch (JsonException) {
+                // A custom serializer or a serialization error can leave text that isn't JSON. Write it as a string.
+                document = null;
+                return false;
+            }
         }
 
         private static bool IsAncestor(object value, Stack<object> ancestors) {
@@ -277,7 +343,7 @@ namespace Exceptionless.Serializer {
 
         private static bool IsPrimitiveType(Type type) {
             type = Nullable.GetUnderlyingType(type) ?? type;
-            return type.IsPrimitive
+            return (type.IsPrimitive && type != typeof(IntPtr) && type != typeof(UIntPtr))
                 || type == typeof(string)
                 || type == typeof(byte[])
                 || type == typeof(decimal)
