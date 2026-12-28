@@ -387,6 +387,24 @@ namespace Exceptionless.Tests.Plugins {
 
 #if NET10_0_OR_GREATER
         [Fact]
+        public void ToErrorModel_WithDynamicMethod_ReportsNoFileName() {
+            // Arrange
+            using var client = new ExceptionlessClient();
+            var method = new DynamicMethod("ThrowDynamically", typeof(void), Type.EmptyTypes);
+            var generator = method.GetILGenerator();
+            generator.ThrowException(typeof(InvalidOperationException));
+            var exception = Record.Exception((Action)method.CreateDelegate(typeof(Action)));
+
+            // Act
+            var error = exception.ToErrorModel(client);
+
+            // Assert
+            var frame = error.StackTrace[0];
+            Assert.Equal(method.Name, frame.Name);
+            Assert.Null(frame.FileName);
+        }
+
+        [Fact]
         public void ToErrorModel_PrefixCollidingAssemblyNames_MapsExactAssembly() {
             // Arrange
             var directory = Directory.CreateTempSubdirectory();
