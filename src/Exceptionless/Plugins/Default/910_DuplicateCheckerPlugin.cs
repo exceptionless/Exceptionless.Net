@@ -41,8 +41,9 @@ namespace Exceptionless.Plugins.Default {
             context.Log.FormattedTrace(_logSourceType, "Checking event: {0} with hash: {1}", context.Event.Message, hashCode);
 
             lock (_lock) {
-                // Without the timer nothing would submit a merged event later.
-                if (_timer == null)
+                // Without the timer nothing would submit a merged event later. A disposed client can still submit events,
+                // but they are only sent by processing the queue explicitly, which doesn't include events that are held back here.
+                if (_timer == null || context.Client.IsDisposed)
                     return;
 
                 // Increment the occurrence count if the event is already queued for submission.

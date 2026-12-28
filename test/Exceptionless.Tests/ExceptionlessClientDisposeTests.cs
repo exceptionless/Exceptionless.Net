@@ -123,6 +123,21 @@ namespace Exceptionless.Tests {
         }
 
         [Fact]
+        public async Task ProcessQueueAsync_AfterUnusedClientIsDisposed_SendsDuplicates() {
+            // Arrange
+            var client = CreateClient();
+            Dispose(client);
+            client.SubmitLog("Test");
+            client.SubmitLog("Test");
+
+            // Act
+            await client.ProcessQueueAsync();
+
+            // Assert
+            Assert.Equal(2, _submissionClient.PostedEvents);
+        }
+
+        [Fact]
         public void Dispose_WithMergedDuplicates_SendsThem() {
             // Arrange
             var client = CreateClient();
