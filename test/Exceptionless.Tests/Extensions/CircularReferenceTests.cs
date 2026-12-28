@@ -50,6 +50,23 @@ namespace Exceptionless.Tests.Extensions {
         }
 
         [Fact]
+        public void GetHashCode_ManyEventsReferringToEachOther_StopsAtLimit() {
+            // Arrange
+            var values = Enumerable.Range(0, 12).Select(id => new CountingValue()).ToArray();
+            var events = values.Select(value => new Event { Data = { ["value"] = value } }).ToArray();
+            foreach (var ev in events) {
+                for (int index = 0; index < events.Length; index++)
+                    ev.Data["event" + index] = events[index];
+            }
+
+            // Act
+            events[0].GetHashCode();
+
+            // Assert
+            Assert.InRange(values.Sum(value => value.HashCount), events.Length, 20000);
+        }
+
+        [Fact]
         public void GetHashCode_SameModelUnderTwoKeys_HashesBothByContent() {
             // Arrange
             var shared = new Error { Message = "test", Data = { ["id"] = 1 } };
@@ -238,6 +255,15 @@ namespace Exceptionless.Tests.Extensions {
             public bool Throw { get; set; }
 
             public override int GetHashCode() => Throw ? throw new InvalidOperationException() : 1;
+
+            public override bool Equals(object obj) => ReferenceEquals(this, obj);
+        }
+
+        private class CountingValue {
+            public int HashCount { get; private set; }
+
+            // Every path through the events would be hashed without the limit, which never ends.
+            public override int GetHashCode() => ++HashCount > 100000 ? throw new InvalidOperationException("Too many events were hashed.") : 1;
 
             public override bool Equals(object obj) => ReferenceEquals(this, obj);
         }

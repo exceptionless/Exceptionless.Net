@@ -3,10 +3,15 @@ using System.Collections.Generic;
 
 namespace Exceptionless {
     internal static class CollectionEqualityExtensions {
+        // Models that all refer to each other can be reached by a huge number of paths. Once a circular reference is found,
+        // only this many more dictionaries and errors are hashed.
+        private const int MAX_HASHED_AFTER_CIRCULAR_REFERENCE = 10000;
+
         // The dictionaries and errors this thread is currently hashing or comparing, outermost first. Models hash their own Data and
         // inner error, so a model that refers back to itself always reaches a dictionary or error that is already in here.
         [ThreadStatic] private static List<object> _hashing;
         [ThreadStatic] private static int _circularReferences;
+        [ThreadStatic] private static int _hashedAfterCircularReference;
         [ThreadStatic] private static List<object> _comparingSource;
         [ThreadStatic] private static List<object> _comparingOther;
 
@@ -128,13 +133,10 @@ namespace Exceptionless {
         /// </summary>
         public static int GetCollectionHashCode<TValue>(this IDictionary<string, TValue> source, ISet<string> exclusions = null) {
             var hashing = _hashing ??= new List<object>();
-            if (IndexOfReference(hashing, source) >= 0) {
-                _circularReferences++;
+            if (!TryStartHashing(hashing, source))
                 return 0;
-            }
 
             int circularReferences = _circularReferences;
-            hashing.Add(source);
             try {
                 int hashCode = GetEntriesHashCode(source, exclusions);
 
@@ -181,13 +183,10 @@ namespace Exceptionless {
                 return 0;
 
             var hashing = _hashing ??= new List<object>();
-            if (IndexOfReference(hashing, source) >= 0) {
-                _circularReferences++;
+            if (!TryStartHashing(hashing, source))
                 return 0;
-            }
 
             int circularReferences = _circularReferences;
-            hashing.Add(source);
             try {
                 int hashCode = inner.GetHashCode();
                 return circularReferences == _circularReferences ? hashCode : Scramble(hashCode);
@@ -221,6 +220,22 @@ namespace Exceptionless {
                 comparingSource.RemoveAt(comparingSource.Count - 1);
                 comparingOther.RemoveAt(comparingOther.Count - 1);
             }
+        }
+
+        private static bool TryStartHashing(List<object> hashing, object item) {
+            if (hashing.Count == 0) {
+                _circularReferences = 0;
+                _hashedAfterCircularReference = 0;
+            }
+
+            bool reachedLimit = _circularReferences > 0 && ++_hashedAfterCircularReference > MAX_HASHED_AFTER_CIRCULAR_REFERENCE;
+            if (reachedLimit || IndexOfReference(hashing, item) >= 0) {
+                _circularReferences++;
+                return false;
+            }
+
+            hashing.Add(item);
+            return true;
         }
 
         private static int Scramble(int hashCode) {
