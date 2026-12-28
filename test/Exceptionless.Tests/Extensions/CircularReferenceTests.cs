@@ -17,6 +17,9 @@ namespace Exceptionless.Tests.Extensions {
         [InlineData("two models")]
         [InlineData("inner error")]
         [InlineData("tuple")]
+        [InlineData("own inner error")]
+        [InlineData("own simple inner error")]
+        [InlineData("inner errors")]
         public void GetHashCode_CircularData_OnlyGroupsEqualEvents(string kind) {
             // Arrange
             var events = new[] { "a", "a", "b" }.Select(message => CreateCircularEvent(kind, message)).ToArray();
@@ -140,9 +143,38 @@ namespace Exceptionless.Tests.Extensions {
             Assert.NotEqual(single.GetHashCode(), outer.GetHashCode());
         }
 
+        [Fact]
+        public void Equals_CircularInnerErrors_ComparesByContent() {
+            // Arrange
+            var data = new DataDictionary();
+            var errors = new[] { "a", "a", "b" }.Select(message => {
+                var error = new InnerError { Message = message, Data = data };
+                error.Inner = error;
+                return error;
+            }).ToArray();
+            var simpleErrors = new[] { "a", "a", "b" }.Select(message => {
+                var error = new SimpleInnerError { Message = message, Data = data };
+                error.Inner = error;
+                return error;
+            }).ToArray();
+
+            // Act
+            int distinctErrors = errors.Distinct().Count();
+            bool equalErrors = errors[0].Equals(errors[1]);
+            bool equalSimpleErrors = simpleErrors[0].Equals(simpleErrors[1]);
+            bool differentSimpleErrors = simpleErrors[0].Equals(simpleErrors[2]);
+
+            // Assert
+            Assert.Equal(2, distinctErrors);
+            Assert.True(equalErrors);
+            Assert.True(equalSimpleErrors);
+            Assert.False(differentSimpleErrors);
+        }
+
         [Theory]
         [InlineData("self")]
         [InlineData("two models")]
+        [InlineData("own inner error")]
         public async Task SubmitEvent_CircularData_SendsEvent(string kind) {
             // Arrange
             var submissionClient = new InMemorySubmissionClient();
@@ -178,6 +210,19 @@ namespace Exceptionless.Tests.Extensions {
                 case "inner error":
                     ev.Data["a"] = error;
                     error.Inner = new InnerError { Data = { ["b"] = error } };
+                    break;
+                case "own inner error":
+                    ev.Data[Event.KnownDataKeys.Error] = error;
+                    error.Inner = error;
+                    break;
+                case "own simple inner error":
+                    var simpleError = new SimpleError { Message = message };
+                    ev.Data[Event.KnownDataKeys.SimpleError] = simpleError;
+                    simpleError.Inner = simpleError;
+                    break;
+                case "inner errors":
+                    ev.Data[Event.KnownDataKeys.Error] = error;
+                    error.Inner = new InnerError { Message = "inner", Inner = error };
                     break;
                 case "tuple":
                     ev.Data["a"] = Tuple.Create(1, ev);

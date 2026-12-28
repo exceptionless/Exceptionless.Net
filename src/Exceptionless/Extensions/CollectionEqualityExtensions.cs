@@ -3,8 +3,8 @@ using System.Collections.Generic;
 
 namespace Exceptionless {
     internal static class CollectionEqualityExtensions {
-        // The dictionaries this thread is currently hashing or comparing, outermost first. Models hash their own Data, so a model
-        // that refers back to itself through its data always reaches a dictionary that is already in here.
+        // The dictionaries and errors this thread is currently hashing or comparing, outermost first. Models hash their own Data and
+        // inner error, so a model that refers back to itself always reaches a dictionary or error that is already in here.
         [ThreadStatic] private static List<object> _hashing;
         [ThreadStatic] private static int _circularReferences;
         [ThreadStatic] private static List<object> _comparingSource;
@@ -171,6 +171,56 @@ namespace Exceptionless {
                 }
             }
             return hashCode;
+        }
+
+        /// <summary>
+        /// Hashes the inner error of <paramref name="source" />, which may refer back to it.
+        /// </summary>
+        internal static int GetInnerHashCode(object source, object inner) {
+            if (inner == null)
+                return 0;
+
+            var hashing = _hashing ??= new List<object>();
+            if (IndexOfReference(hashing, source) >= 0) {
+                _circularReferences++;
+                return 0;
+            }
+
+            int circularReferences = _circularReferences;
+            hashing.Add(source);
+            try {
+                int hashCode = inner.GetHashCode();
+                return circularReferences == _circularReferences ? hashCode : Scramble(hashCode);
+            } finally {
+                hashing.RemoveAt(hashing.Count - 1);
+            }
+        }
+
+        /// <summary>
+        /// Compares the inner errors of <paramref name="source" /> and <paramref name="other" />, which may refer back to them.
+        /// </summary>
+        internal static bool InnerEquals(object source, object sourceInner, object other, object otherInner) {
+            if (ReferenceEquals(sourceInner, otherInner))
+                return true;
+
+            if (sourceInner == null || otherInner == null)
+                return false;
+
+            var comparingSource = _comparingSource ??= new List<object>();
+            var comparingOther = _comparingOther ??= new List<object>();
+            int sourceIndex = IndexOfReference(comparingSource, source);
+            int otherIndex = IndexOfReference(comparingOther, other);
+            if (sourceIndex >= 0 || otherIndex >= 0)
+                return sourceIndex == otherIndex;
+
+            comparingSource.Add(source);
+            comparingOther.Add(other);
+            try {
+                return sourceInner.Equals(otherInner);
+            } finally {
+                comparingSource.RemoveAt(comparingSource.Count - 1);
+                comparingOther.RemoveAt(comparingOther.Count - 1);
+            }
         }
 
         private static int Scramble(int hashCode) {

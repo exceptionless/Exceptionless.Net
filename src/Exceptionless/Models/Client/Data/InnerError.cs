@@ -42,7 +42,7 @@
         public Method TargetMethod { get; set; }
 
         protected bool Equals(InnerError other) {
-            return string.Equals(Message, other.Message) && string.Equals(Type, other.Type) && string.Equals(Code, other.Code) && Equals(Data, other.Data) && Equals(Inner, other.Inner) && StackTrace.CollectionEquals(other.StackTrace) && Equals(TargetMethod, other.TargetMethod);
+            return string.Equals(Message, other.Message) && string.Equals(Type, other.Type) && string.Equals(Code, other.Code) && Equals(Data, other.Data) && CollectionEqualityExtensions.InnerEquals(this, Inner, other, other.Inner) && StackTrace.CollectionEquals(other.StackTrace) && Equals(TargetMethod, other.TargetMethod);
         }
 
         public override bool Equals(object obj) {
@@ -61,7 +61,7 @@
                 hashCode = (hashCode * 397) ^ (Type == null ? 0 : Type.GetHashCode());
                 hashCode = (hashCode * 397) ^ (Code == null ? 0 : Code.GetHashCode());
                 hashCode = (hashCode * 397) ^ (Data == null ? 0 : Data.GetCollectionHashCode());
-                hashCode = (hashCode * 397) ^ (Inner == null ? 0 : Inner.GetHashCode());
+                hashCode = (hashCode * 397) ^ CollectionEqualityExtensions.GetInnerHashCode(this, Inner);
                 hashCode = (hashCode * 397) ^ (StackTrace == null ? 0 : StackTrace.GetCollectionHashCode());
                 hashCode = (hashCode * 397) ^ (TargetMethod == null ? 0 : TargetMethod.GetHashCode());
                 return hashCode;
