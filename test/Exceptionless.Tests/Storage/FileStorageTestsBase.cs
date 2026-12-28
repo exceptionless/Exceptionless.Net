@@ -423,7 +423,7 @@ namespace Exceptionless.Tests.Storage {
                 foreach (var ev in events)
                     SentMessages.Enqueue(ev.Message);
 
-                return Interlocked.Increment(ref _requests) == 1 ? _firstResponse.Task : Task.FromResult(new SubmissionResponse(200));
+                return Interlocked.Increment(ref _requests) is 1 ? _firstResponse.Task : Task.FromResult(new SubmissionResponse(200));
             }
 
             public Task<SubmissionResponse> PostUserDescriptionAsync(string referenceId, UserDescription description, ExceptionlessConfiguration config, IJsonSerializer serializer) {
