@@ -41,12 +41,12 @@ namespace Exceptionless.Tests.Plugins {
             // Act
             Parallel.For(0, 100, i => {
                 config.AddPlugin($"plugin-{i}", i, ctx => { });
-                if (i % 2 == 0)
+                if (i % 2 is 0)
                     config.RemovePlugin($"plugin-{i}");
             });
 
             // Assert
-            Assert.Equal(Enumerable.Range(0, 100).Where(i => i % 2 != 0), config.Plugins.Select(p => p.Priority));
+            Assert.Equal(Enumerable.Range(0, 100).Where(i => i % 2 is not 0), config.Plugins.Select(p => p.Priority));
         }
 
         [Fact]
@@ -127,7 +127,7 @@ namespace Exceptionless.Tests.Plugins {
             Assert.Equal("plugin", Assert.IsType<ArgumentNullException>(instance).ParamName);
             Assert.Equal("pluginType", Assert.IsType<ArgumentNullException>(type).ParamName);
             Assert.Equal("factory", Assert.IsType<ArgumentNullException>(factory).ParamName);
-            Assert.Single(config.Plugins, p => p.Key == "existing" && p.Priority == 1);
+            Assert.Single(config.Plugins, p => String.Equals(p.Key, "existing") && p.Priority is 1);
         }
 
         [Fact]

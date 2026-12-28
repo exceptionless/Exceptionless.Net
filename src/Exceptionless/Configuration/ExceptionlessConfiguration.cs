@@ -391,21 +391,21 @@ namespace Exceptionless {
         internal PluginRegistration[] OrderedPlugins => Volatile.Read(ref _orderedPlugins);
 
         private void UpdatePlugin(string key, PluginRegistration registration) {
-            if (key == null)
+            if (key is null)
                 throw new ArgumentNullException(nameof(key));
 
             // Never modify a snapshot that an event may still be using.
             while (true) {
                 var current = OrderedPlugins;
                 var previous = Array.Find(current, p => String.Equals(p.Key, key));
-                if (previous == null && registration == null)
+                if (previous is null && registration is null)
                     return;
 
                 var updated = current.ToList();
-                if (previous != null)
+                if (previous is not null)
                     updated.Remove(previous);
 
-                if (registration != null) {
+                if (registration is not null) {
                     int index = updated.FindIndex(p => p.Priority > registration.Priority);
                     updated.Insert(index < 0 ? updated.Count : index, registration);
                 }
@@ -431,7 +431,7 @@ namespace Exceptionless {
         /// <typeparam name="T">The plugin type to be added.</typeparam>
         /// <param name="plugin">The plugin instance to be added.</param>
         public void AddPlugin<T>(T plugin) where T : IEventPlugin {
-            if (plugin == null)
+            if (plugin is null)
                 throw new ArgumentNullException(nameof(plugin));
 
             string key = typeof(T).FullName;
@@ -452,7 +452,7 @@ namespace Exceptionless {
         /// <param name="key">The key used to identify the plugin.</param>
         /// <param name="pluginType">The plugin type to be added.</param>
         public void AddPlugin(string key, Type pluginType) {
-            if (pluginType == null)
+            if (pluginType is null)
                 throw new ArgumentNullException(nameof(pluginType));
 
             UpdatePlugin(key, new PluginRegistration(key, GetPriority(pluginType), new Lazy<IEventPlugin>(() => Resolver.Resolve(pluginType) as IEventPlugin)));
@@ -474,7 +474,7 @@ namespace Exceptionless {
         /// <param name="priority">Used to determine plugins priority.</param>
         /// <param name="factory">A factory method to create the plugin.</param>
         public void AddPlugin(string key, int priority, Func<ExceptionlessConfiguration, IEventPlugin> factory) {
-            if (factory == null)
+            if (factory is null)
                 throw new ArgumentNullException(nameof(factory));
 
             UpdatePlugin(key, new PluginRegistration(key, priority, new Lazy<IEventPlugin>(() => factory(this))));
