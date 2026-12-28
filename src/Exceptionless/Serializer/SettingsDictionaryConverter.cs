@@ -10,16 +10,16 @@ namespace Exceptionless.Serializer {
     /// </summary>
     internal sealed class SettingsDictionaryConverter : JsonConverter<SettingsDictionary> {
         public override SettingsDictionary Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-            if (reader.TokenType != JsonTokenType.StartObject)
+            if (reader.TokenType is not JsonTokenType.StartObject)
                 throw new JsonException("Expected StartObject token");
 
             var dictionary = new SettingsDictionary();
 
             while (reader.Read()) {
-                if (reader.TokenType == JsonTokenType.EndObject)
+                if (reader.TokenType is JsonTokenType.EndObject)
                     return dictionary;
 
-                if (reader.TokenType != JsonTokenType.PropertyName)
+                if (reader.TokenType is not JsonTokenType.PropertyName)
                     throw new JsonException("Expected PropertyName token");
 
                 string key = reader.GetString();
@@ -27,9 +27,9 @@ namespace Exceptionless.Serializer {
                     throw new JsonException("Unexpected end of JSON");
 
                 string value;
-                if (reader.TokenType == JsonTokenType.Null) {
+                if (reader.TokenType is JsonTokenType.Null) {
                     value = null;
-                } else if (reader.TokenType == JsonTokenType.String) {
+                } else if (reader.TokenType is JsonTokenType.String) {
                     value = reader.GetString();
                 } else {
                     using (var doc = JsonDocument.ParseValue(ref reader))

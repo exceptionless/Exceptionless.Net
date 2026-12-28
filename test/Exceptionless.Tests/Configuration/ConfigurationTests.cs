@@ -183,11 +183,13 @@ namespace Exceptionless.Tests.Configuration {
 
         [Fact]
         public void GetTypeAndSourceSettings_WithConcurrentColdCache_ReturnsConfiguredValues() {
+            // Arrange
             var options = new ParallelOptions {
                 CancellationToken = TestContext.Current.CancellationToken,
                 MaxDegreeOfParallelism = 8
             };
 
+            // Act & Assert
             for (int iteration = 0; iteration < 256; iteration++) {
                 var settings = new SettingsDictionary {
                     { "@@log:*", "Info" },

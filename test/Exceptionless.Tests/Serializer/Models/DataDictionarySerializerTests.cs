@@ -114,12 +114,16 @@ namespace Exceptionless.Tests.Serializer.Models {
         [InlineData(0)]
         [InlineData(10)]
         public void Serialize_DataDictionary_DuplicateAddPreservesStructuredValue(int maxDepth) {
+            // Arrange
             var serializer = new Exceptionless.Serializer.DefaultJsonSerializer();
             var data = (DataDictionary)serializer.Deserialize(NestedObjectJson, typeof(DataDictionary));
 
+            // Act
             Assert.Throws<ArgumentException>(() => data.Add("nested", "duplicate"));
 
             using var doc = JsonDocument.Parse(serializer.Serialize(data, maxDepth: maxDepth));
+
+            // Assert
             Assert.Equal(JsonValueKind.Object, doc.RootElement.GetProperty("nested").ValueKind);
             Assert.Equal("val", doc.RootElement.GetProperty("nested").GetProperty("key").GetString());
         }
@@ -130,16 +134,20 @@ namespace Exceptionless.Tests.Serializer.Models {
         [InlineData(true, 0)]
         [InlineData(true, 10)]
         public void Serialize_DataDictionary_BaseAndInterfaceReplacementStaysLiteral(bool useInterface, int maxDepth) {
+            // Arrange
             var serializer = new Exceptionless.Serializer.DefaultJsonSerializer();
             var data = (DataDictionary)serializer.Deserialize(NestedObjectJson, typeof(DataDictionary));
             var literal = new string(((string)data["nested"]).ToCharArray());
 
+            // Act
             if (useInterface)
                 ((IDictionary<string, object>)data)["nested"] = literal;
             else
                 ((Dictionary<string, object>)data)["nested"] = literal;
 
             using var doc = JsonDocument.Parse(serializer.Serialize(data, maxDepth: maxDepth));
+
+            // Assert
             Assert.Equal(JsonValueKind.String, doc.RootElement.GetProperty("nested").ValueKind);
             Assert.Equal(literal, doc.RootElement.GetProperty("nested").GetString());
         }
@@ -149,13 +157,17 @@ namespace Exceptionless.Tests.Serializer.Models {
             // Regression test: literal string values that happen to look like JSON
             // must stay strings on the wire. Only values produced from complex objects
             // should be emitted as raw JSON.
+
+            // Arrange
             var data = new DataDictionary {
                 ["payload"] = """{"a":1}""",
                 ["items"] = """[1,2]"""
             };
 
+            // Act
             string json = Serialize(data);
 
+            // Assert
             using var doc = JsonDocument.Parse(json);
             Assert.Equal("""{"a":1}""", doc.RootElement.GetProperty("payload").GetString());
             Assert.Equal("[1,2]", doc.RootElement.GetProperty("items").GetString());

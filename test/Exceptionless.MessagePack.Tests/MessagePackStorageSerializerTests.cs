@@ -45,6 +45,7 @@ namespace Exceptionless.MessagePack.Tests {
 
         [Fact]
         public void ReplayPreservesStructuredDataAndLiteralStrings() {
+            // Arrange
             const string marker = "\u001Eexceptionless:raw-json:{\"literal\":true}";
             var original = new Event();
             original.SetProperty("order", new { Total = 1.25m });
@@ -52,21 +53,27 @@ namespace Exceptionless.MessagePack.Tests {
             var serializer = Resolver.GetStorageSerializer();
             using var stream = new MemoryStream();
 
+            // Act
             serializer.Serialize(original, stream);
             stream.Position = 0;
             var replayed = serializer.Deserialize<Event>(stream);
 
+            // Assert
             Assert.Equal(marker, replayed.Data["literal"]);
             Assert.Equal(1.25m, replayed.Data.GetValue<Dictionary<string, decimal>>("order")["total"]);
 
+            // Arrange
             var literalOrder = new string(((string)replayed.Data["order"]).ToCharArray());
             ((IDictionary<string, object>)replayed.Data)["order"] = literalOrder;
 
             using var secondStream = new MemoryStream();
+
+            // Act
             serializer.Serialize(replayed, secondStream);
             secondStream.Position = 0;
             var secondReplay = serializer.Deserialize<Event>(secondStream);
 
+            // Assert
             using var document = JsonDocument.Parse(new DefaultJsonSerializer().Serialize(secondReplay));
             Assert.Equal(literalOrder, document.RootElement.GetProperty("data").GetProperty("order").GetString());
             Assert.Equal(marker, secondReplay.Data["literal"]);

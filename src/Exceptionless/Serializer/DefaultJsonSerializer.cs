@@ -33,12 +33,12 @@ namespace Exceptionless.Serializer {
         }
 
         private static void RemoveLegacyIgnoredMembers(JsonTypeInfo typeInfo) {
-            if (typeInfo.Kind != JsonTypeInfoKind.Object)
+            if (typeInfo.Kind is not JsonTypeInfoKind.Object)
                 return;
 
             for (int index = typeInfo.Properties.Count - 1; index >= 0; index--) {
                 var property = typeInfo.Properties[index];
-                if (property.AttributeProvider?.IsDefined(typeof(ExceptionlessIgnoreAttribute), inherit: true) == true)
+                if (property.AttributeProvider?.IsDefined(typeof(ExceptionlessIgnoreAttribute), inherit: true) is true)
                     typeInfo.Properties.RemoveAt(index);
             }
         }
@@ -80,6 +80,7 @@ namespace Exceptionless.Serializer {
                     using (var writer = new Utf8JsonWriter(stream)) {
                         WriteValue(writer, model, model.GetType(), exclusions, hasExclusions, maxDepth, 0, continueOnSerializationError, new Stack<object>());
                     }
+
                     return Encoding.UTF8.GetString(stream.ToArray());
                 }
             } catch (Exception) when (continueOnSerializationError) {
@@ -151,12 +152,13 @@ namespace Exceptionless.Serializer {
                         WriteValue(writer, entry.Value, entryType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
                     }
                 }
+
                 writer.WriteEndObject();
                 return;
             }
 
             JsonTypeInfo typeInfo = _serializerOptions.GetTypeInfo(type);
-            if (typeInfo.Kind == JsonTypeInfoKind.Dictionary || typeInfo.Kind == JsonTypeInfoKind.None) {
+            if (typeInfo.Kind is JsonTypeInfoKind.Dictionary or JsonTypeInfoKind.None) {
                 // Preserve custom converters and generic dictionary shapes, then filter their JSON.
                 var serializedValue = JsonSerializer.SerializeToElement(value, type, _serializerOptions);
                 WriteJsonElement(writer, serializedValue, exclusions, hasExclusions, maxDepth, currentDepth);
@@ -164,7 +166,7 @@ namespace Exceptionless.Serializer {
             }
 
             // Apply the same exclusions and depth limits inside arrays and lists.
-            if (typeInfo.Kind == JsonTypeInfoKind.Enumerable && value is IEnumerable values) {
+            if (typeInfo.Kind is JsonTypeInfoKind.Enumerable && value is IEnumerable values) {
                 writer.WriteStartArray();
                 foreach (object item in values) {
                     if (IsAncestor(item, ancestors))
@@ -223,6 +225,7 @@ namespace Exceptionless.Serializer {
                     WriteValue(writer, propValue, propType, exclusions, hasExclusions, maxDepth, currentDepth + 1, continueOnSerializationError, ancestors);
                 }
             }
+
             writer.WriteEndObject();
         }
 
@@ -239,7 +242,7 @@ namespace Exceptionless.Serializer {
         }
 
         private static void WriteJsonElement(Utf8JsonWriter writer, JsonElement element, string[] exclusions, bool hasExclusions, int maxDepth, int currentDepth) {
-            if (element.ValueKind == JsonValueKind.Object) {
+            if (element.ValueKind is JsonValueKind.Object) {
                 writer.WriteStartObject();
                 foreach (var property in element.EnumerateObject()) {
                     if (hasExclusions && property.Name.AnyWildcardMatches(exclusions, ignoreCase: true))
@@ -253,7 +256,7 @@ namespace Exceptionless.Serializer {
                 }
 
                 writer.WriteEndObject();
-            } else if (element.ValueKind == JsonValueKind.Array) {
+            } else if (element.ValueKind is JsonValueKind.Array) {
                 writer.WriteStartArray();
                 foreach (var item in element.EnumerateArray()) {
                     if (IsStructuredJson(item) && currentDepth + 1 >= maxDepth)
@@ -269,7 +272,7 @@ namespace Exceptionless.Serializer {
         }
 
         private static bool IsStructuredJson(JsonElement element) {
-            return element.ValueKind == JsonValueKind.Object || element.ValueKind == JsonValueKind.Array;
+            return element.ValueKind is JsonValueKind.Object or JsonValueKind.Array;
         }
 
         private static bool IsPrimitiveType(Type type) {

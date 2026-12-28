@@ -41,7 +41,7 @@ namespace Exceptionless.Models {
         }
 
         internal bool IsRawJson(object value) {
-            return value is string text && _rawJsonValues?.TryGetValue(text, out _) == true;
+            return value is string text && _rawJsonValues?.TryGetValue(text, out _) is true;
         }
 
         internal void SetRawJson(string key, string value) {

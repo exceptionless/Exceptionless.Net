@@ -12,16 +12,16 @@ namespace Exceptionless.Serializer {
     /// </summary>
     internal sealed class DataDictionaryConverter : JsonConverter<DataDictionary> {
         public override DataDictionary Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-            if (reader.TokenType != JsonTokenType.StartObject)
+            if (reader.TokenType is not JsonTokenType.StartObject)
                 throw new JsonException("Expected StartObject token");
 
             var dictionary = new DataDictionary();
 
             while (reader.Read()) {
-                if (reader.TokenType == JsonTokenType.EndObject)
+                if (reader.TokenType is JsonTokenType.EndObject)
                     return dictionary;
 
-                if (reader.TokenType != JsonTokenType.PropertyName)
+                if (reader.TokenType is not JsonTokenType.PropertyName)
                     throw new JsonException("Expected PropertyName token");
 
                 string key = reader.GetString();
@@ -72,7 +72,7 @@ namespace Exceptionless.Serializer {
                 writer.WritePropertyName(kvp.Key);
                 if (kvp.Value == null) {
                     writer.WriteNullValue();
-                } else if (value.IsRawJson(kvp.Value) && kvp.Value is string str && str.Length > 0 && (str[0] == '{' || str[0] == '[')) {
+                } else if (value.IsRawJson(kvp.Value) && kvp.Value is string str && str.Length > 0 && str[0] is '{' or '[') {
                     // String values that contain JSON (from roundtripping through storage)
                     // must be emitted as raw JSON objects, not escaped strings.
                     try {

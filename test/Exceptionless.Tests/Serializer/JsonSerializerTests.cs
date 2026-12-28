@@ -32,11 +32,15 @@ namespace Exceptionless.Tests.Serializer {
         [InlineData(0)]
         [InlineData(10)]
         public void Serialize_CyclicGraph_OmitsBackReferenceAndPreservesSharedChildren(int maxDepth) {
+            // Arrange
             var child = new CycleFixtureChild();
             var parent = new { Name = "root", Child = child, Alias = child };
             child.Parent = parent;
 
+            // Act
             using var document = JsonDocument.Parse(GetSerializer().Serialize(parent, maxDepth: maxDepth, continueOnSerializationError: false));
+
+            // Assert
             JsonElement GetProperty(JsonElement value, string name) =>
                 value.EnumerateObject().Single(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 
@@ -61,6 +65,7 @@ namespace Exceptionless.Tests.Serializer {
         [InlineData(0, true)]
         [InlineData(10, true)]
         public void Serialize_CyclicCollections_OmitsOnlyBackReferences(int maxDepth, bool eventData) {
+            // Arrange
             var values = new List<object>();
             IDictionary<string, object> data = eventData ? new DataDictionary() : new Dictionary<string, object>();
             data["items"] = values;
@@ -70,7 +75,10 @@ namespace Exceptionless.Tests.Serializer {
             values.Add(data);
             values.Add("kept");
 
+            // Act
             using var document = JsonDocument.Parse(GetSerializer().Serialize(data, maxDepth: maxDepth, continueOnSerializationError: false));
+
+            // Assert
             Assert.Equal("root", document.RootElement.GetProperty("name").GetString());
             Assert.False(document.RootElement.TryGetProperty("self", out _));
             var items = document.RootElement.GetProperty("items");
@@ -660,14 +668,17 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
-        public void StorageSerializer_PreservesRuntimeTypeAndSkipsCyclicBackReference() {
+        public void Serialize_DerivedTypeWithCycleToStream_PreservesRuntimeTypeAndOmitsBackReference() {
+            // Arrange
             IStorageSerializer serializer = new DefaultJsonSerializer();
             using var stream = new MemoryStream();
             StorageBase data = new StorageDerived { Extra = "derived" };
             data.Self = data;
 
+            // Act
             serializer.Serialize(data, stream);
 
+            // Assert
             using var document = JsonDocument.Parse(stream.ToArray());
             Assert.Equal("derived", document.RootElement.EnumerateObject().Single(p => p.Name.Equals("extra", StringComparison.OrdinalIgnoreCase)).Value.GetString());
             Assert.DoesNotContain(document.RootElement.EnumerateObject(), p => p.Name.Equals("self", StringComparison.OrdinalIgnoreCase));
@@ -675,19 +686,29 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
-        public void StorageSerializer_UsesRuntimeTypeWithoutCycle() {
+        public void Serialize_DerivedTypeToStream_UsesRuntimeType() {
+            // Arrange
             IStorageSerializer serializer = new DefaultJsonSerializer();
             using var stream = new MemoryStream();
+
+            // Act
             serializer.Serialize<StorageBase>(new StorageDerived { Extra = "derived" }, stream);
+
+            // Assert
             using var document = JsonDocument.Parse(stream.ToArray());
             Assert.Equal("derived", document.RootElement.EnumerateObject().Single(p => p.Name.Equals("extra", StringComparison.OrdinalIgnoreCase)).Value.GetString());
         }
 
         [Fact]
-        public void StorageSerializer_NullWritesNoBytes() {
+        public void Serialize_NullToStream_WritesNoBytes() {
+            // Arrange
             IStorageSerializer serializer = new DefaultJsonSerializer();
             using var stream = new MemoryStream();
+
+            // Act
             serializer.Serialize<Event>(null, stream);
+
+            // Assert
             Assert.Empty(stream.ToArray());
             Assert.True(stream.CanWrite);
         }
@@ -695,15 +716,22 @@ namespace Exceptionless.Tests.Serializer {
         [Theory]
         [InlineData("")]
         [InlineData(" \r\n")]
-        public void StorageSerializer_EmptyOrWhitespaceReturnsNull(string input) {
+        public void Deserialize_EmptyOrWhitespaceStream_ReturnsNull(string input) {
+            // Arrange
             IStorageSerializer serializer = new DefaultJsonSerializer();
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(input));
-            Assert.Null(serializer.Deserialize<Event>(stream));
+
+            // Act
+            var result = serializer.Deserialize<Event>(stream);
+
+            // Assert
+            Assert.Null(result);
             Assert.True(stream.CanRead);
         }
 
         [Fact]
-        public void StorageSerializer_DepthLimitOmitsNestedObject() {
+        public void Serialize_NestedBeyondDepthLimitToStream_OmitsNestedObject() {
+            // Arrange
             IStorageSerializer serializer = new DefaultJsonSerializer();
             var root = new NestedModel { Message = "visible" };
             var current = root;
@@ -713,21 +741,29 @@ namespace Exceptionless.Tests.Serializer {
             }
 
             using var stream = new MemoryStream();
+
+            // Act
             serializer.Serialize(root, stream);
+
+            // Assert
             using var document = JsonDocument.Parse(stream.ToArray());
             var node = document.RootElement;
             int nested = 0;
-            while (node.EnumerateObject().Any(p => p.Name.Equals("nested", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Object)) {
+            while (node.EnumerateObject().Any(p => p.Name.Equals("nested", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind is JsonValueKind.Object)) {
                 node = node.EnumerateObject().Single(p => p.Name.Equals("nested", StringComparison.OrdinalIgnoreCase)).Value;
                 nested++;
             }
+
             Assert.InRange(nested, 1, 10);
         }
 
         [Fact]
-        public void StorageSerializer_WriteFailureShouldPropagate() {
+        public void Serialize_StreamWriteFails_ThrowsIOException() {
+            // Arrange
             IStorageSerializer serializer = new DefaultJsonSerializer();
             using var stream = new FailFirstWriteStream();
+
+            // Act & Assert
             Assert.Throws<IOException>(() => serializer.Serialize(new Event { Message = new string('x', 4096) }, stream));
         }
 
@@ -753,23 +789,29 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
-        public void StorageSerializer_SubclassHonorsStringSerializeOverride() {
+        public void Serialize_SubclassOverridesStringSerialize_WritesCustomFormat() {
+            // Arrange
             var serializer = new CustomStorageSerializer();
             using var stream = new MemoryStream();
 
+            // Act
             serializer.Serialize(new Event { Message = "not the stored representation" }, stream);
 
+            // Assert
             Assert.Equal("custom-disk-format", Encoding.UTF8.GetString(stream.ToArray()));
             Assert.True(stream.CanRead);
         }
 
         [Fact]
-        public void StorageSerializer_SubclassHonorsStringDeserializeOverride() {
+        public void Deserialize_SubclassOverridesStringDeserialize_ReadsCustomFormat() {
+            // Arrange
             var serializer = new CustomStorageSerializer();
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes("custom-disk-format"));
 
+            // Act
             var restored = serializer.Deserialize<Event>(stream);
 
+            // Assert
             Assert.Equal("custom-disk-format", restored.Message);
             Assert.True(stream.CanRead);
         }
@@ -785,10 +827,12 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
-        public void Serialize_Event_DataDictionaryRoundTrip_PreservesObjectStructure() {
+        public void Serialize_RoundTrippedEventData_PreservesObjectStructure() {
             // Regression test: After roundtripping through storage (serialize → deserialize),
             // complex objects in Data become JSON strings. When re-serialized for API submission,
             // they must be emitted as JSON objects (not escaped strings).
+
+            // Arrange
             var serializer = GetSerializer();
 
             // Simulate what plugins do: store an object directly in Data
@@ -807,22 +851,29 @@ namespace Exceptionless.Tests.Serializer {
                 }
             };
 
+            // Act
             // First serialize (to storage) - uses Serialize<T> stream path via string overload
             string storageJson = serializer.Serialize(ev);
 
+            // Assert
             // Verify first serialization produces JSON objects for data values
             Assert.Contains("\"@error\":", storageJson);
             Assert.DoesNotContain("\"@error\":\"", storageJson); // should NOT be a string
 
+            // Act
             // Roundtrip through storage (deserialize then re-serialize, simulating queue)
             var deserialized = (Event)serializer.Deserialize(storageJson, typeof(Event));
 
+            // Assert
             // After deserialization, complex Data values become strings (DataDictionaryConverter behavior)
             Assert.IsType<string>(deserialized.Data[Event.KnownDataKeys.Error]);
             Assert.IsType<string>(deserialized.Data[Event.KnownDataKeys.EnvironmentInfo]);
 
+            // Act
             // Re-serialize for API submission - JSON strings must be emitted as raw JSON objects
             string apiJson = serializer.Serialize(deserialized);
+
+            // Assert
             Assert.DoesNotContain("\"@error\":\"", apiJson); // Must NOT be an escaped string
             Assert.DoesNotContain("\"@environment\":\"", apiJson);
             // Verify roundtripped JSON preserves the object structure
@@ -837,15 +888,19 @@ namespace Exceptionless.Tests.Serializer {
             // after the property name was already written. The error was silently swallowed
             // by continueOnSerializationError, falling back to full serialization (violating
             // the depth limit). This means depth limits don't work for dictionaries.
+
+            // Arrange
             var serializer = GetSerializer();
             var dict = new Dictionary<string, object> {
                 { "simple", "hello" },
                 { "nested", new Dictionary<string, object> { { "deep", "value" } } }
             };
 
+            // Act
             // maxDepth=1: top-level dict is written, nested complex values should be truncated
             string json = serializer.Serialize(dict, null, maxDepth: 1);
 
+            // Assert
             // Must produce valid JSON
             Assert.NotNull(json);
             Assert.Contains("\"simple\":\"hello\"", json);

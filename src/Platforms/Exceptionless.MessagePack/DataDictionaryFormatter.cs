@@ -139,7 +139,7 @@ namespace Exceptionless.MessagePack {
                             break;
                         }
 #if NETSTANDARD
-                    case "ProcessArchitecture" when reader.NextMessagePackType == MessagePackType.Integer: {
+                    case "ProcessArchitecture" when reader.NextMessagePackType is MessagePackType.Integer: {
                         var value = reader.ReadInt32();
                         dic.Add(key, (System.Runtime.InteropServices.Architecture)value);
                         break;
@@ -156,6 +156,7 @@ namespace Exceptionless.MessagePack {
                             } else {
                                 dic.Add(key, value);
                             }
+
                             break;
                         }
                 }
