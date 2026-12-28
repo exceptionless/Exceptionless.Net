@@ -30,6 +30,10 @@ namespace Exceptionless.Tests.Queue {
             // Arrange
             using var queue = CreateQueue(60, _ => statusCode);
 
+            // The clock on .NET Framework is coarse, so events queued just now can still have no age, and 402 only clears older events.
+            foreach (var file in _storage.GetObjectList())
+                file.Created = file.Created.AddMinutes(-1);
+
             // Act
             await queue.ProcessAsync();
 
