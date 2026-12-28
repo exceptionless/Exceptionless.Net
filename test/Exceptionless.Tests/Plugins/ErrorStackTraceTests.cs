@@ -27,9 +27,9 @@ namespace Exceptionless.Tests.Plugins {
             var error = exception.ToErrorModel(CreateClient());
 
             // Assert
-            Assert.Equal(new[] { "Inner(Int32, String)", "Outer()", "Capture(Action)" }, GetFrames(error));
+            Assert.Equal(new[] { $"{nameof(Inner)}(Int32, String)", $"{nameof(Outer)}()", $"{nameof(Capture)}(Action)" }, GetFrames(error));
             Assert.All(error.StackTrace, frame => {
-                Assert.EndsWith("ErrorStackTraceTests.cs", frame.FileName);
+                Assert.EndsWith($"{nameof(ErrorStackTraceTests)}.cs", frame.FileName);
                 Assert.True(frame.LineNumber > 0);
             });
         }
@@ -43,7 +43,7 @@ namespace Exceptionless.Tests.Plugins {
             var error = exception.ToErrorModel(CreateClient());
 
             // Assert
-            Assert.Equal(new[] { "Recurse(Int32)", "Recurse(Int32)", "StartRecursion()", "Capture(Action)" }, GetFrames(error));
+            Assert.Equal(new[] { $"{nameof(Recurse)}(Int32)", $"{nameof(Recurse)}(Int32)", $"{nameof(StartRecursion)}()", $"{nameof(Capture)}(Action)" }, GetFrames(error));
             Assert.NotEqual(error.StackTrace[0].LineNumber, error.StackTrace[1].LineNumber);
         }
 
@@ -56,8 +56,8 @@ namespace Exceptionless.Tests.Plugins {
             var error = exception.ToErrorModel(CreateClient());
 
             // Assert
-            Assert.Equal(new[] { "Throw(TClass, TMethod)", "CallGeneric()", "Capture(Action)" }, GetFrames(error));
-            Assert.Equal("ErrorStackTraceTests+GenericType`1", error.StackTrace[0].DeclaringType);
+            Assert.Equal(new[] { $"{nameof(GenericType<int>.Throw)}(TClass, TMethod)", $"{nameof(CallGeneric)}()", $"{nameof(Capture)}(Action)" }, GetFrames(error));
+            Assert.Equal($"{nameof(ErrorStackTraceTests)}+{nameof(GenericType<int>)}`1", error.StackTrace[0].DeclaringType);
             Assert.Equal(new[] { "TMethod" }, error.StackTrace[0].GenericArguments);
         }
 
@@ -72,7 +72,7 @@ namespace Exceptionless.Tests.Plugins {
             // Assert
             Assert.Equal(2, error.StackTrace.Count);
             Assert.StartsWith("<" + nameof(ToErrorModel_WithLambda_ReportsCompilerGeneratedMethod) + ">", error.StackTrace[0].Name);
-            Assert.Equal("Capture", error.StackTrace[1].Name);
+            Assert.Equal(nameof(Capture), error.StackTrace[1].Name);
         }
 
         [Fact]
@@ -84,7 +84,7 @@ namespace Exceptionless.Tests.Plugins {
             var error = exception.ToErrorModel(CreateClient());
 
             // Assert
-            Assert.Equal(new[] { "<Iterator>.MoveNext()", "EnumerateIterator()", "Capture(Action)" }, GetFrames(error));
+            Assert.Equal(new[] { $"<{nameof(Iterator)}>.MoveNext()", $"{nameof(EnumerateIterator)}()", $"{nameof(Capture)}(Action)" }, GetFrames(error));
         }
 
         [Fact]
@@ -96,7 +96,7 @@ namespace Exceptionless.Tests.Plugins {
             var error = exception.ToErrorModel(CreateClient());
 
             // Assert
-            Assert.Equal(new[] { "<InnerAsync>.MoveNext()", "<OuterAsync>.MoveNext()", "<CaptureAsync>.MoveNext()" }, GetFrames(error));
+            Assert.Equal(new[] { $"<{nameof(InnerAsync)}>.MoveNext()", $"<{nameof(OuterAsync)}>.MoveNext()", $"<{nameof(CaptureAsync)}>.MoveNext()" }, GetFrames(error));
         }
 
         [Fact]
@@ -108,7 +108,7 @@ namespace Exceptionless.Tests.Plugins {
             var error = exception.ToErrorModel(CreateClient());
 
             // Assert
-            Assert.Equal(new[] { "<AsyncIterator>.MoveNext()", "<EnumerateAsyncIterator>.MoveNext()", "<CaptureAsync>.MoveNext()" }, GetFrames(error));
+            Assert.Equal(new[] { $"<{nameof(AsyncIterator)}>.MoveNext()", $"<{nameof(EnumerateAsyncIterator)}>.MoveNext()", $"<{nameof(CaptureAsync)}>.MoveNext()" }, GetFrames(error));
         }
 
         [Fact]
@@ -120,7 +120,7 @@ namespace Exceptionless.Tests.Plugins {
             var error = exception.ToSimpleErrorModel(CreateClient());
 
             // Assert
-            Assert.Contains("ErrorStackTraceTests.AsyncIterator()+MoveNext()", error.StackTrace);
+            Assert.Contains($"{nameof(ErrorStackTraceTests)}.{nameof(AsyncIterator)}()+MoveNext()", error.StackTrace);
         }
 
         /// <summary>
