@@ -4,6 +4,7 @@ using System.Linq;
 using Exceptionless.Configuration;
 using Exceptionless.Dependency;
 using Exceptionless.Extensions.Hosting;
+using Exceptionless.Logging;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -136,6 +137,7 @@ namespace Exceptionless.Tests.Platforms {
         [Fact]
         public void AddExceptionless_ProvidedClient_RemainsOwnedByCaller() {
             var resolver = new Mock<IDependencyResolver>();
+            resolver.Setup(r => r.Resolve(typeof(IExceptionlessLog))).Returns(new NullExceptionlessLog());
             using var client = new ExceptionlessClient(new ExceptionlessConfiguration(resolver.Object));
             var builder = Host.CreateApplicationBuilder();
             builder.AddExceptionless(client);
