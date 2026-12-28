@@ -1,5 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using MessagePack;
@@ -7,31 +6,12 @@ using MessagePack.Formatters;
 
 namespace Exceptionless.MessagePack {
     internal class DataDictionaryFormatter : IMessagePackFormatter<DataDictionary?> {
-        // The dictionaries this thread is currently writing, outermost first. A model that refers back to itself through
-        // its data always reaches a dictionary that is already in here.
-        [ThreadStatic] private static List<DataDictionary>? _serializing;
-
         public void Serialize(ref MessagePackWriter writer, DataDictionary? value, MessagePackSerializerOptions options) {
             if (value == null) {
                 writer.WriteNil();
                 return;
             }
 
-            var serializing = _serializing ??= new List<DataDictionary>();
-            if (serializing.Contains(value)) {
-                writer.WriteMapHeader(0);
-                return;
-            }
-
-            serializing.Add(value);
-            try {
-                SerializeEntries(ref writer, value, options);
-            } finally {
-                serializing.RemoveAt(serializing.Count - 1);
-            }
-        }
-
-        private static void SerializeEntries(ref MessagePackWriter writer, DataDictionary value, MessagePackSerializerOptions options) {
             writer.WriteMapHeader(value.Count);
             foreach (var item in value) {
                 writer.Write(item.Key);
@@ -86,7 +66,7 @@ namespace Exceptionless.MessagePack {
         }
 
         public DataDictionary? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options) {
-            if (reader.IsNil)
+            if (reader.TryReadNil())
                 return null;
             
             var len = reader.ReadMapHeader();

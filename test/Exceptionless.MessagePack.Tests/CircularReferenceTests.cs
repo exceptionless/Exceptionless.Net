@@ -18,6 +18,15 @@ namespace Exceptionless.MessagePack.Tests {
         [InlineData("inner error")]
         [InlineData("tuple")]
         [InlineData("list")]
+        [InlineData("own inner error")]
+        [InlineData("shared data")]
+        [InlineData("custom object")]
+        [InlineData("custom parent and child")]
+        [InlineData("list in itself")]
+        [InlineData("dictionary in itself")]
+        [InlineData("array in itself")]
+        [InlineData("long chain")]
+        [InlineData("dense graph")]
         public void Serialize_CircularData_KeepsRemainingEvent(string kind) {
             // Arrange
             var ev = CreateCircularEvent(kind);
@@ -35,7 +44,7 @@ namespace Exceptionless.MessagePack.Tests {
         }
 
         [Fact]
-        public void Serialize_CircularData_WritesEmptyDataWhereLoopCloses() {
+        public void Serialize_CircularData_WritesNullWhereLoopCloses() {
             // Arrange
             var ev = CreateCircularEvent("two models");
 
@@ -46,9 +55,7 @@ namespace Exceptionless.MessagePack.Tests {
             var error = Assert.IsType<Dictionary<object, object>>(actual.Data["a"]);
             Assert.Equal("error", error["Message"]);
             var errorData = Assert.IsType<Dictionary<object, object>>(error["Data"]);
-            var loop = Assert.IsType<Dictionary<object, object>>(errorData["b"]);
-            Assert.Equal("test", loop["Message"]);
-            Assert.Empty(Assert.IsType<Dictionary<object, object>>(loop["Data"]));
+            Assert.Null(errorData["b"]);
         }
 
         [Fact]
@@ -82,6 +89,31 @@ namespace Exceptionless.MessagePack.Tests {
             Assert.Equal("Warn", actual.Data[Event.KnownDataKeys.Level]);
         }
 
+        [Fact]
+        public void Serialize_CustomObjectLoop_KeepsObjectsOutsideLoop() {
+            // Arrange
+            var shared = new Node { Name = "shared" };
+            var parent = new Node { Name = "parent" };
+            parent.Links.Add(new Node { Name = "first", Parent = parent, Owner = shared });
+            parent.Links.Add(new Node { Name = "second", Parent = parent, Owner = shared });
+            var ev = new Event { Data = { ["a"] = parent, ["b"] = shared, ["c"] = parent } };
+
+            // Act
+            var actual = RoundTrip(ev);
+
+            // Assert
+            Assert.Equal("shared", Assert.IsType<Dictionary<object, object>>(actual.Data["b"])["Name"]);
+            foreach (string key in new[] { "a", "c" }) {
+                var links = Assert.IsType<object[]>(Assert.IsType<Dictionary<object, object>>(actual.Data[key])["Links"]);
+                Assert.Equal(2, links.Length);
+                foreach (object link in links) {
+                    var child = Assert.IsType<Dictionary<object, object>>(link);
+                    Assert.Null(child["Parent"]);
+                    Assert.Equal("shared", Assert.IsType<Dictionary<object, object>>(child["Owner"])["Name"]);
+                }
+            }
+        }
+
         private Event RoundTrip(Event ev) {
             using (var stream = new MemoryStream()) {
                 _serializer.Serialize(ev, stream);
@@ -111,12 +143,68 @@ namespace Exceptionless.MessagePack.Tests {
                 case "list":
                     ev.Data["a"] = new List<object> { ev };
                     break;
+                case "own inner error":
+                    ev.Data["a"] = error;
+                    error.Inner = error;
+                    break;
+                case "shared data":
+                    ev.Data["a"] = "a";
+                    ev.Data[Event.KnownDataKeys.Error] = error;
+                    error.Data = ev.Data;
+                    break;
+                case "custom object":
+                    var node = new Node { Name = "node" };
+                    node.Links.Add(node);
+                    ev.Data["a"] = node;
+                    break;
+                case "custom parent and child":
+                    var parent = new Node { Name = "parent" };
+                    parent.Links.Add(new Node { Name = "child", Parent = parent });
+                    ev.Data["a"] = parent;
+                    break;
+                case "list in itself":
+                    var list = new List<object>();
+                    list.Add(list);
+                    ev.Data["a"] = list;
+                    break;
+                case "dictionary in itself":
+                    var dictionary = new Dictionary<string, object>();
+                    dictionary["self"] = dictionary;
+                    ev.Data["a"] = dictionary;
+                    break;
+                case "array in itself":
+                    var array = new object[1];
+                    array[0] = array;
+                    ev.Data["a"] = array;
+                    break;
+                case "long chain":
+                    var last = new Node { Name = "0" };
+                    for (int index = 1; index < 50000; index++)
+                        last = new Node { Name = "n", Parent = last };
+                    ev.Data["a"] = last;
+                    break;
+                case "dense graph":
+                    // Following every path through these would never finish.
+                    var nodes = new List<Node>();
+                    for (int index = 0; index < 100; index++)
+                        nodes.Add(new Node { Name = "n" });
+                    foreach (var item in nodes)
+                        item.Links.AddRange(nodes);
+                    ev.Data["a"] = nodes[0];
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(kind));
             }
 
             ev.Data["z"] = "last";
             return ev;
+        }
+
+        public class Node {
+            public string Name { get; set; }
+            public Node Owner { get; set; }
+            public Node Parent { get; set; }
+            public List<Node> Links { get; set; } = new List<Node>();
         }
     }
 }
