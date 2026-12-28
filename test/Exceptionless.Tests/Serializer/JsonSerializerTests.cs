@@ -171,6 +171,25 @@ namespace Exceptionless.Tests.Serializer {
         }
 
         [Fact]
+        public void Serialize_ConditionalJsonIgnore_OmitsOnlyMatchingValues() {
+            // Arrange
+            var values = new[] { new ConditionalIgnoreFixture(), new ConditionalIgnoreFixture { Optional = "set" } };
+
+            // Act
+            string json = GetSerializer().Serialize(values);
+
+            // Assert
+            Assert.Equal("[{\"always\":null},{\"optional\":\"set\",\"always\":null}]", json);
+        }
+
+        private sealed class ConditionalIgnoreFixture {
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public string Optional { get; set; }
+
+            public string Always { get; set; }
+        }
+
+        [Fact]
         public void Serialize_NonFiniteNumbers_WritesNamedLiterals() {
             // Arrange
             var data = new DataDictionary { ["ratio"] = Double.NaN, ["limit"] = Single.PositiveInfinity };

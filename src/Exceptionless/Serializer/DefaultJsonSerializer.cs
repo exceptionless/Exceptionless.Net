@@ -258,7 +258,7 @@ namespace Exceptionless.Serializer {
                     continue;
                 }
 
-                if (IsAncestor(propValue, ancestors))
+                if (IsAncestor(propValue, ancestors) || prop.ShouldSerialize?.Invoke(value, propValue) is false)
                     continue;
 
                 // A null reference to a complex type is left out at the depth limit, like the object it stands for.

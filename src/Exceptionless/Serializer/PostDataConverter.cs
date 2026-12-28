@@ -9,12 +9,14 @@ namespace Exceptionless.Serializer {
     /// Primitive values (strings, numbers, booleans) pass through as-is.
     /// </summary>
     internal sealed class PostDataConverter : JsonConverter<object> {
+        private static readonly JsonSerializerOptions _indentedOptions = new JsonSerializerOptions { WriteIndented = true };
+
         public override object Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
             switch (reader.TokenType) {
                 case JsonTokenType.StartObject:
                 case JsonTokenType.StartArray:
                     using (var doc = JsonDocument.ParseValue(ref reader)) {
-                        return JsonSerializer.Serialize(doc.RootElement, new JsonSerializerOptions { WriteIndented = true });
+                        return JsonSerializer.Serialize(doc.RootElement, _indentedOptions);
                     }
                 case JsonTokenType.String:
                     return reader.GetString();
