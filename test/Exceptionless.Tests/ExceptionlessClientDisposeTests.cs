@@ -173,7 +173,7 @@ namespace Exceptionless.Tests {
 
             // Assert
             Assert.Equal(1, plugin.DisposeCount);
-            Assert.Contains(_submissionClient.Events, e => e.Message == "Disposed");
+            Assert.Contains(_submissionClient.Events, e => String.Equals(e.Message, "Disposed"));
         }
 
         [Fact]

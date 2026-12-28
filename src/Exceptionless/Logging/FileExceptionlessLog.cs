@@ -215,7 +215,7 @@ namespace Exceptionless.Logging {
 
         // The timer only runs while there are entries to write, so a log that isn't used anymore does no work.
         private void ScheduleFlush() {
-            if (Interlocked.Exchange(ref _isFlushScheduled, 1) == 1)
+            if (Interlocked.Exchange(ref _isFlushScheduled, 1) is 1)
                 return;
 
             try {

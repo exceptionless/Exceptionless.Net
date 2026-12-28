@@ -29,7 +29,7 @@ namespace Exceptionless.Storage {
         /// Saves changes now that are still waiting for the save delay.
         /// </summary>
         internal void SavePendingChanges() {
-            if (Interlocked.Exchange(ref _hasPendingChanges, 0) == 1)
+            if (Interlocked.Exchange(ref _hasPendingChanges, 0) is 1)
                 Save();
         }
 

@@ -518,7 +518,7 @@ namespace Exceptionless {
                 try {
                     plugin.Dispose();
                 } catch (Exception ex) {
-                    Resolver.GetLog().Error(typeof(ExceptionlessConfiguration), ex, $"An error occurred while disposing plugin: {plugin.Key}");
+                    Resolver.GetLog().Error(typeof(ExceptionlessConfiguration), ex, $"An error occurred while disposing plugin {plugin.Key}: {ex.Message}");
                 }
             }
         }

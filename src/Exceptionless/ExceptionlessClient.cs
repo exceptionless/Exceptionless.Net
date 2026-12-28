@@ -296,7 +296,7 @@ namespace Exceptionless {
         private int _isDisposed;
 
         internal bool IsDisposed {
-            get { return Volatile.Read(ref _isDisposed) == 1; }
+            get { return Volatile.Read(ref _isDisposed) is 1; }
         }
 
         /// <summary>
@@ -323,7 +323,7 @@ namespace Exceptionless {
                 return;
             }
 
-            if (Interlocked.Exchange(ref _isDisposed, 1) == 1)
+            if (Interlocked.Exchange(ref _isDisposed, 1) is 1)
                 return;
 
             Configuration.Changed -= OnConfigurationChanged;
