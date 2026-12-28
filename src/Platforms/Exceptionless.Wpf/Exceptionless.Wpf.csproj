@@ -12,6 +12,7 @@
     <Description>Exceptionless client for WPF applications. $(Description)</Description>
     <PackageTags>$(PackageTags);WPF</PackageTags>
     <UseWPF>true</UseWPF>
+    <DefineConstants>$(DefineConstants);WPF</DefineConstants>
     <RootNamespace>Exceptionless</RootNamespace>
     <OutputType>Library</OutputType>
   </PropertyGroup>
