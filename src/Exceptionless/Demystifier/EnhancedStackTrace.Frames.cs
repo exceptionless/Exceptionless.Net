@@ -26,17 +26,16 @@ namespace System.Diagnostics
         {
             if (AsyncIteratorStateMachineAttributeType != null) return;
 
-            Assembly mba;
             try
             {
-                mba = Assembly.Load("Microsoft.Bcl.AsyncInterfaces");
+                // CUSTOM: GetType is inside the try because it throws when a dependency can't be loaded, which would lose every stack trace.
+                var mba = Assembly.Load("Microsoft.Bcl.AsyncInterfaces");
+                AsyncIteratorStateMachineAttributeType = mba.GetType("System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute", false);
             }
             catch
             {
                 return;
             }
-
-            AsyncIteratorStateMachineAttributeType = mba.GetType("System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute", false);
         }
 
         private static List<EnhancedStackFrame> GetFrames(Exception exception)
