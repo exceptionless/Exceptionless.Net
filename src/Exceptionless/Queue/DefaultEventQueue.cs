@@ -43,7 +43,7 @@ namespace Exceptionless.Queue {
         /// </summary>
         internal void Start() {
             lock (_lock) {
-                if (_queueTimer == null)
+                if (_queueTimer is null)
                     _queueTimer = new Timer(OnProcessQueueAsync, null, _queueStartDelay, _processQueueInterval);
             }
         }
@@ -189,7 +189,7 @@ namespace Exceptionless.Queue {
         private bool TryStartTimerPass() {
             lock (_lock) {
                 // Disposing the timer doesn't cancel a callback that is already scheduled.
-                if (_queueTimer == null)
+                if (_queueTimer is null)
                     return false;
 
                 _activePasses++;

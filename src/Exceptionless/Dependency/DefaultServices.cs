@@ -28,7 +28,7 @@ namespace Exceptionless.Dependency {
         public bool IsQueueUsed {
             get {
                 lock (_lock)
-                    return _isQueueUsed || _queue != null;
+                    return _isQueueUsed || _queue is not null;
             }
         }
 

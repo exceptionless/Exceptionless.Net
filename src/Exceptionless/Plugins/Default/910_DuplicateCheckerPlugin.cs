@@ -43,7 +43,7 @@ namespace Exceptionless.Plugins.Default {
             lock (_lock) {
                 // Without the timer nothing would submit a merged event later. A disposed client can still submit events,
                 // but they are only sent by processing the queue explicitly, which doesn't include events that are held back here.
-                if (_timer == null || context.Client.IsDisposed)
+                if (_timer is null || context.Client.IsDisposed)
                     return;
 
                 // Increment the occurrence count if the event is already queued for submission.

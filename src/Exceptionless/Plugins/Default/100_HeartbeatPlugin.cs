@@ -32,7 +32,7 @@ namespace Exceptionless.Plugins.Default {
                 if (context.Client.IsDisposed)
                     return;
 
-                if (_heartbeat != null && _heartbeat.SessionIdentifier == context.Client.Configuration.CurrentSessionIdentifier) {
+                if (_heartbeat is not null && String.Equals(_heartbeat.SessionIdentifier, context.Client.Configuration.CurrentSessionIdentifier)) {
                     _heartbeat.DelayNext();
                     return;
                 }
