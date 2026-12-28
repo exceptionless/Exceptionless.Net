@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
@@ -15,7 +16,7 @@ namespace Exceptionless.Extensions.Hosting {
         /// when none was configured.
         /// </summary>
         public ExceptionlessLifetimeService(ExceptionlessClient client, IHostEnvironment hostEnvironment) {
-            _exceptionlessClient = client;
+            _exceptionlessClient = client ?? throw new ArgumentNullException(nameof(client));
             _hostEnvironment = hostEnvironment;
         }
 

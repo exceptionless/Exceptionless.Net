@@ -20,6 +20,7 @@ namespace Exceptionless {
         /// The default deployment environment for every event. A value set here takes precedence over configuration files and
         /// environment variables, which take precedence over the detected host environment. Defaults to the first of
         /// ASPNETCORE_ENVIRONMENT, DOTNET_ENVIRONMENT or AZURE_FUNCTIONS_ENVIRONMENT that is set.
+        /// Setting null clears the current value, including a detected one, until a configuration source or host sets it again.
         /// </summary>
         public string Environment {
             get => _environment;

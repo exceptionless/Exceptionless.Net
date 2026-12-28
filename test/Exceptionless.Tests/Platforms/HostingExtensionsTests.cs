@@ -1,4 +1,5 @@
 #if NET10_0_OR_GREATER
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Exceptionless.Configuration;
@@ -132,6 +133,30 @@ namespace Exceptionless.Tests.Platforms {
             } finally {
                 ExceptionlessClient.Default.Configuration.Environment = null;
             }
+        }
+
+        [Fact]
+        public void AddExceptionless_NullClient_ThrowsArgumentNullException() {
+            // Arrange
+            var builder = Host.CreateApplicationBuilder();
+
+            // Act
+            var exception = Record.Exception(() => builder.AddExceptionless((ExceptionlessClient)null!));
+
+            // Assert
+            Assert.Equal("client", Assert.IsType<ArgumentNullException>(exception).ParamName);
+        }
+
+        [Fact]
+        public void LifetimeService_NullClient_ThrowsArgumentNullException() {
+            // Arrange
+            ExceptionlessClient client = null!;
+
+            // Act
+            var exception = Record.Exception(() => new ExceptionlessLifetimeService(client, null));
+
+            // Assert
+            Assert.Equal("client", Assert.IsType<ArgumentNullException>(exception).ParamName);
         }
 
         [Fact]

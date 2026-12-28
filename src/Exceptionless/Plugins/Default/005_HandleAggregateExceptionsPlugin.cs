@@ -22,6 +22,7 @@ namespace Exceptionless.Plugins.Default {
 
                 var serializer = context.Resolver.GetJsonSerializer();
                 var child = serializer.Deserialize(serializer.Serialize(context.Event), typeof(Event)) as Event;
+                // The flag is not serialized, and without it an invalid environment would be replaced by the client default.
                 if (child != null)
                     child.HasEnvironmentOverride = context.Event.HasEnvironmentOverride;
                 context.Client.SubmitEvent(child, ctx);

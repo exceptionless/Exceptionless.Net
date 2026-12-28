@@ -1,11 +1,15 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using Exceptionless.Models.Data;
 using Exceptionless.Plugins.Default;
 
 namespace Exceptionless {
     public static class EventBuilderExtensions {
-        /// <summary>Overrides the deployment environment for this event.</summary>
+        /// <summary>Overrides the deployment environment for this event. A null value uses the client's environment, and an invalid value leaves the event without one.</summary>
         public static EventBuilder SetEnvironment(this EventBuilder builder, string environment) {
+            if (builder == null)
+                throw new ArgumentNullException(nameof(builder));
+
             builder.Target.Environment = environment;
             return builder;
         }

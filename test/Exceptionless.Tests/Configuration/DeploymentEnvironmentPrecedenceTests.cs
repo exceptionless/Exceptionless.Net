@@ -51,6 +51,21 @@ namespace Exceptionless.Tests.Configuration {
         }
 
         [Fact]
+        public void SetEnvironment_NullTarget_ThrowsArgumentNullException() {
+            // Arrange
+            ExceptionlessConfiguration configuration = null!;
+            EventBuilder builder = null!;
+
+            // Act
+            var configurationException = Record.Exception(() => configuration.SetEnvironment("production"));
+            var builderException = Record.Exception(() => builder.SetEnvironment("production"));
+
+            // Assert
+            Assert.Equal("config", Assert.IsType<ArgumentNullException>(configurationException).ParamName);
+            Assert.Equal("builder", Assert.IsType<ArgumentNullException>(builderException).ParamName);
+        }
+
+        [Fact]
         public void Precedence_EventOverCodeOverConfigurationOverHostOverDetected() {
             using (new EnvironmentVariableScope("DOTNET_ENVIRONMENT", "detected")) {
                 using var client = new ExceptionlessClient();

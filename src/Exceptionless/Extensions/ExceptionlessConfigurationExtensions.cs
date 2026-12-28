@@ -28,8 +28,11 @@ using Exceptionless.Utility;
 
 namespace Exceptionless {
     public static class ExceptionlessConfigurationExtensions {
-        /// <summary>Sets the default deployment environment for every event.</summary>
+        /// <summary>Sets the default deployment environment for every event. A null value clears the current one, including a detected environment.</summary>
         public static void SetEnvironment(this ExceptionlessConfiguration config, string environment) {
+            if (config == null)
+                throw new ArgumentNullException(nameof(config));
+
             config.Environment = environment;
         }
 
@@ -302,6 +305,7 @@ namespace Exceptionless {
             if (section == null)
                 return;
 
+            // A missing attribute reads as an empty string, which would count as a configured but invalid environment.
             if (section.ElementInformation.Properties["environment"].ValueOrigin != PropertyValueOrigin.Default)
                 config.SetConfiguredEnvironment(section.Environment);
 

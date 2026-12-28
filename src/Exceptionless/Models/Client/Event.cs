@@ -16,6 +16,7 @@ namespace Exceptionless.Models {
             }
         }
 
+        /// <summary>Whether an environment was set on this event, including an invalid one, so the client default does not replace it.</summary>
         internal bool HasEnvironmentOverride { get; set; }
 
         public Event() {
