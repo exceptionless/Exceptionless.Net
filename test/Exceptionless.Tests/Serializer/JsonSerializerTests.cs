@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -662,6 +663,20 @@ namespace Exceptionless.Tests.Serializer {
             Assert.NotNull(ex);
         }
 
+        [Fact]
+        public void Serialize_StorageStreamWriteFails_ThrowsIOException() {
+            // Arrange
+            var data = new Event { Message = new string('x', 4096) };
+            var serializer = new DefaultJsonSerializer();
+            using var stream = new FailFirstWriteStream();
+
+            // Act
+            var ex = Record.Exception(() => serializer.Serialize(data, stream));
+
+            // Assert
+            Assert.IsType<IOException>(ex);
+        }
+
         private const string NestedModelWithoutNumberAtDepthTwo = "{\"Message\":\"Level 1\",\"Nested\":{\"Message\":\"Level 2\"}}";
         private const string NestedModelWithoutMessageAtDepthOne = "{\"Number\":1}";
         private const string NestedModelWithEverything = "{\"Number\":1,\"Message\":\"Level 1\",\"Nested\":{\"Number\":2,\"Message\":\"Level 2\",\"Nested\":{\"Number\":3,\"Message\":\"Level 3\",\"Nested\":null}}}";
@@ -679,6 +694,19 @@ namespace Exceptionless.Tests.Serializer {
                     }
                 }
             };
+        }
+
+        private sealed class FailFirstWriteStream : MemoryStream {
+            private bool _failed;
+
+            public override void Write(byte[] buffer, int offset, int count) {
+                if (!_failed) {
+                    _failed = true;
+                    throw new IOException("Write failed");
+                }
+
+                base.Write(buffer, offset, count);
+            }
         }
 
         private ExceptionlessClient CreateClient() {
