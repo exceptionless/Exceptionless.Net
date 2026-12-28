@@ -13,6 +13,7 @@ using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Utility;
 using Module = Exceptionless.Models.Data.Module;
+using StackFrame = System.Diagnostics.StackFrame;
 
 namespace Exceptionless {
     internal static class ToErrorModelExtensions {
@@ -179,24 +180,23 @@ namespace Exceptionless {
         }
 
         private static void PopulateStackTrace(this Error error, List<Assembly> moduleAssemblies, Exception exception, IExceptionlessLog log) {
-            EnhancedStackFrame[] frames = null;
+            List<StackFrame> frames = null;
             try {
-                var st = new EnhancedStackTrace(exception);
-                frames = st.GetFrames();
+                frames = EnhancedStackTrace.GetVisibleFrames(exception);
             } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error getting stack frames: {ex.Message}");
             }
 
-            if (frames is null || frames.Length is 0) {
+            if (frames is null || frames.Count is 0) {
                 log.Debug(typeof(ExceptionlessClient), $"Error {error.Message} contained no stack frames");
                 return;
             }
 
-            foreach (var frame in frames) {
+            foreach (StackFrame frame in frames) {
                 var stackFrame = new Models.Data.StackFrame {
                     LineNumber = frame.GetFileLineNumber(),
                     Column = frame.GetFileColumnNumber(),
-                    FileName = frame.GetFileName()
+                    FileName = frame.GetFileName() ?? String.Empty
                 };
 
                 try {

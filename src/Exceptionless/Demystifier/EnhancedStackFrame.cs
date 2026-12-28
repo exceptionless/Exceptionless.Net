@@ -5,8 +5,7 @@ using System.Reflection;
 
 namespace System.Diagnostics
 {
-    // CUSTOM: Doesn't derive from StackFrame, whose constructor captures the current stack for every frame.
-    internal class EnhancedStackFrame
+    internal class EnhancedStackFrame : StackFrame
     {
         private readonly string? _fileName;
         private readonly int _lineNumber;
@@ -23,6 +22,7 @@ namespace System.Diagnostics
         public ResolvedMethod MethodInfo { get; }
 
         internal EnhancedStackFrame(StackFrame stackFrame, ResolvedMethod methodInfo, string? fileName, int lineNumber, int colNumber)
+            : base(fileName, lineNumber, colNumber)
         {
             StackFrame = stackFrame;
             MethodInfo = methodInfo;
@@ -45,21 +45,21 @@ namespace System.Diagnostics
         ///      This information is typically extracted from the debugging symbols for the executable.
         /// </summary>
         /// <returns>The file column number, or 0 (zero) if the file column number cannot be determined.</returns>
-        public int GetFileColumnNumber() => _colNumber;
+        public override int GetFileColumnNumber() => _colNumber;
 
         /// <summary>
         ///     Gets the line number in the file that contains the code that is executing. 
         ///     This information is typically extracted from the debugging symbols for the executable.
         /// </summary>
         /// <returns>The file line number, or 0 (zero) if the file line number cannot be determined.</returns>
-        public int GetFileLineNumber() => _lineNumber;
+        public override int GetFileLineNumber() => _lineNumber;
 
         /// <summary>
         ///     Gets the file name that contains the code that is executing. 
         ///     This information is typically extracted from the debugging symbols for the executable.
         /// </summary>
         /// <returns>The file name, or null if the file name cannot be determined.</returns>
-        public string? GetFileName() => _fileName;
+        public override string? GetFileName() => _fileName;
 
         /// <summary>
         ///    Gets the offset from the start of the Microsoft intermediate language (MSIL)
@@ -68,13 +68,13 @@ namespace System.Diagnostics
         ///    code. The generation of this debugging information is controlled by the System.Diagnostics.DebuggableAttribute.
         /// </summary>
         /// <returns>The offset from the start of the MSIL code for the method that is executing.</returns>
-        public int GetILOffset() => StackFrame.GetILOffset();
+        public override int GetILOffset() => StackFrame.GetILOffset();
 
         /// <summary>
         ///     Gets the method in which the frame is executing.
         /// </summary>
         /// <returns>The method in which the frame is executing.</returns>
-        public MethodBase? GetMethod() => StackFrame.GetMethod();
+        public override MethodBase? GetMethod() => StackFrame.GetMethod();
 
         /// <summary>
         ///     Gets the offset from the start of the native just-in-time (JIT)-compiled code
@@ -82,7 +82,7 @@ namespace System.Diagnostics
         ///     is controlled by the System.Diagnostics.DebuggableAttribute class.
         /// </summary>
         /// <returns>The offset from the start of the JIT-compiled code for the method that is being executed.</returns>
-        public int GetNativeOffset() => StackFrame.GetNativeOffset();
+        public override int GetNativeOffset() => StackFrame.GetNativeOffset();
 
         /// <summary>
         ///     Builds a readable representation of the stack trace.
