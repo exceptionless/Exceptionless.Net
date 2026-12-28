@@ -61,5 +61,18 @@ namespace Exceptionless.Log4net {
             "CallerMemberName",
             "CallerLineNumber"
         };
+
+        /// <summary>
+        /// Sends the queued events. Errors are reported to log4net, so flushing or closing an appender can't crash the app.
+        /// </summary>
+        /// <returns>False if the queue was not processed in time.</returns>
+        internal static bool TryProcessQueue(this ExceptionlessClient client, TimeSpan timeout, IErrorHandler errorHandler) {
+            try {
+                return client.ProcessQueueAsync().Wait(timeout);
+            } catch (Exception ex) {
+                errorHandler?.Error("An error occurred while sending the queued events to Exceptionless.", ex);
+                return false;
+            }
+        }
     }
 }

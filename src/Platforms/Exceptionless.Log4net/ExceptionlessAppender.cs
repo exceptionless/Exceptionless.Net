@@ -39,14 +39,19 @@ namespace Exceptionless.Log4net {
             _client.SubmitFromLogEvent(loggingEvent);
         }
 
+        /// <summary>
+        /// How long closing the appender waits for the queued events to be sent.
+        /// </summary>
+        internal TimeSpan CloseTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
         public override bool Flush(int millisecondsTimeout) {
-            return _client.ProcessQueueAsync().Wait(millisecondsTimeout);
+            return _client.TryProcessQueue(TimeSpan.FromMilliseconds(millisecondsTimeout), ErrorHandler);
         }
 
         protected override void OnClose() {
             base.OnClose();
 
-            _client.ProcessQueueAsync().ConfigureAwait(false).GetAwaiter().GetResult();
+            _client.TryProcessQueue(CloseTimeout, ErrorHandler);
             if (_ownsClient)
                 ((IDisposable)_client).Dispose();
         }
