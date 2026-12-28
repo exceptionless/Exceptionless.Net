@@ -129,14 +129,12 @@ namespace Exceptionless.MessagePack {
                             dic.Add(key, value);
                             break;
                         }
-#if NETSTANDARD
                     // Older versions stored the enum as an integer; it is now a string and handled by the default case.
                     case "ProcessArchitecture" when reader.NextMessagePackType == MessagePackType.Integer: {
                         var value = reader.ReadInt32();
                         dic.Add(key, (System.Runtime.InteropServices.Architecture)value);
                         break;
                     }
-#endif
                     default: {
                             var value = options.Resolver.GetFormatter<object>().Deserialize(ref reader, options);
                             dic.Add(key, value);
