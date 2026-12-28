@@ -113,6 +113,24 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
+        public void AddPlugin_WithNullPlugin_ThrowsAndKeepsTheExistingPlugin() {
+            // Arrange
+            var config = new ExceptionlessConfiguration(DependencyResolver.CreateDefault());
+            config.AddPlugin("existing", 1, ctx => { });
+
+            // Act
+            var instance = Record.Exception(() => config.AddPlugin<PluginWithNoPriority>(null));
+            var type = Record.Exception(() => config.AddPlugin("existing", (Type)null));
+            var factory = Record.Exception(() => config.AddPlugin("existing", (Func<ExceptionlessConfiguration, IEventPlugin>)null));
+
+            // Assert
+            Assert.Equal("plugin", Assert.IsType<ArgumentNullException>(instance).ParamName);
+            Assert.Equal("pluginType", Assert.IsType<ArgumentNullException>(type).ParamName);
+            Assert.Equal("factory", Assert.IsType<ArgumentNullException>(factory).ParamName);
+            Assert.Single(config.Plugins, p => p.Key == "existing" && p.Priority == 1);
+        }
+
+        [Fact]
         public void CanCancel() {
             var client = CreateClient();
             foreach (var plugin in client.Configuration.Plugins)

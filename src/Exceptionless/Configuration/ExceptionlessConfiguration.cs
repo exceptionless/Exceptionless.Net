@@ -431,6 +431,9 @@ namespace Exceptionless {
         /// <typeparam name="T">The plugin type to be added.</typeparam>
         /// <param name="plugin">The plugin instance to be added.</param>
         public void AddPlugin<T>(T plugin) where T : IEventPlugin {
+            if (plugin == null)
+                throw new ArgumentNullException(nameof(plugin));
+
             string key = typeof(T).FullName;
             UpdatePlugin(key, new PluginRegistration(key, GetPriority(typeof(T)), new Lazy<IEventPlugin>(() => plugin)));
         }
@@ -449,6 +452,9 @@ namespace Exceptionless {
         /// <param name="key">The key used to identify the plugin.</param>
         /// <param name="pluginType">The plugin type to be added.</param>
         public void AddPlugin(string key, Type pluginType) {
+            if (pluginType == null)
+                throw new ArgumentNullException(nameof(pluginType));
+
             UpdatePlugin(key, new PluginRegistration(key, GetPriority(pluginType), new Lazy<IEventPlugin>(() => Resolver.Resolve(pluginType) as IEventPlugin)));
         }
 
@@ -468,6 +474,9 @@ namespace Exceptionless {
         /// <param name="priority">Used to determine plugins priority.</param>
         /// <param name="factory">A factory method to create the plugin.</param>
         public void AddPlugin(string key, int priority, Func<ExceptionlessConfiguration, IEventPlugin> factory) {
+            if (factory == null)
+                throw new ArgumentNullException(nameof(factory));
+
             UpdatePlugin(key, new PluginRegistration(key, priority, new Lazy<IEventPlugin>(() => factory(this))));
         }
 

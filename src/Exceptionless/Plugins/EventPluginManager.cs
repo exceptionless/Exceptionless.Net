@@ -18,7 +18,7 @@ namespace Exceptionless.Plugins {
                         return;
                     }
                 } catch (Exception ex) {
-                    context.Log.FormattedError(typeof(EventPluginManager), ex, "An error occurred while running {0}.Run(): {1}", registration.Key, ex.Message);
+                    context.Log.FormattedError(typeof(EventPluginManager), ex, "An error occurred while running plugin {0}: {1}", registration.Key, ex.Message);
                 }
             }
         }
