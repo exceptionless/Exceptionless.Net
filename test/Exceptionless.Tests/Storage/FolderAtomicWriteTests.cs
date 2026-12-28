@@ -29,12 +29,14 @@ namespace Exceptionless.Tests.Storage {
                 using var storage = new FolderObjectStorage(resolver, folder);
 
                 // Act
+                bool saved = false;
                 if (replaceExisting)
-                    Assert.False(storage.SaveObject(relative, new object()));
+                    saved = storage.SaveObject(relative, new object());
                 else
                     storage.Enqueue("q-test", new Event { Message = "incomplete" });
 
                 // Assert
+                Assert.False(saved);
                 if (replaceExisting) {
                     Assert.Equal("previous", File.ReadAllText(path));
                     Assert.Single(Directory.GetFiles(folder, "*", SearchOption.AllDirectories));
@@ -99,7 +101,7 @@ namespace Exceptionless.Tests.Storage {
                 using var storage = new FolderObjectStorage(resolver, folder);
                 int queuedDuringSerialization = -1;
                 string[] filesDuringSerialization = null;
-                resolver.Register<IStorageSerializer>(new ObservingSerializer(() => {
+                resolver.Register<IStorageSerializer>(new ObservingSerializer(_ => {
                     queuedDuringSerialization = storage.GetQueueFiles("q-test").Count;
                     filesDuringSerialization = Directory.GetFiles(folder, "*", SearchOption.AllDirectories);
                 }));
@@ -118,17 +120,55 @@ namespace Exceptionless.Tests.Storage {
             }
         }
 
+        [Fact]
+        public void Enqueue_WhenPendingFileCannotBeMoved_StillQueuesEvent() {
+            // Arrange
+            string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            FileStream scanner = null;
+            try {
+                var resolver = new DefaultDependencyResolver();
+                resolver.Register<IExceptionlessLog, NullExceptionlessLog>();
+                using var storage = new FolderObjectStorage(resolver, folder);
+                bool isFirstWrite = true;
+                resolver.Register<IStorageSerializer>(new ObservingSerializer(output => {
+                    if (!isFirstWrite)
+                        return;
+
+                    isFirstWrite = false;
+                    output.Dispose();
+                    string pendingPath = Assert.Single(Directory.GetFiles(folder, "*", SearchOption.AllDirectories));
+
+                    // On Windows, a virus scanner that does not share delete access blocks the move. Other platforms ignore that, so remove the file.
+                    if (Path.DirectorySeparatorChar == '\\')
+                        scanner = new FileStream(pendingPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    else
+                        File.Delete(pendingPath);
+                }));
+
+                // Act
+                storage.Enqueue("q-test", new Event { Message = "ready" });
+
+                // Assert
+                var published = Assert.Single(storage.GetQueueFiles("q-test"));
+                Assert.Equal("ready", storage.GetObject<Event>(published.Path).Message);
+            } finally {
+                scanner?.Dispose();
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+
         private sealed class ObservingSerializer : IStorageSerializer {
             private readonly DefaultJsonSerializer _serializer = new DefaultJsonSerializer();
-            private readonly Action _onSerialized;
+            private readonly Action<Stream> _onSerialized;
 
-            public ObservingSerializer(Action onSerialized) {
+            public ObservingSerializer(Action<Stream> onSerialized) {
                 _onSerialized = onSerialized;
             }
 
             public void Serialize<T>(T data, Stream output) {
                 _serializer.Serialize(data, output);
-                _onSerialized();
+                _onSerialized(output);
             }
 
             public T Deserialize<T>(Stream input) => _serializer.Deserialize<T>(input);

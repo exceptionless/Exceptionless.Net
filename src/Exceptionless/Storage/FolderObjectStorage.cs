@@ -75,27 +75,33 @@ namespace Exceptionless.Storage {
                 string directory = Path.GetDirectoryName(fullPath);
                 Directory.CreateDirectory(directory);
                 var serializer = _resolver.GetStorageSerializer();
-                if (!publishNewQueueFile) {
-                    // Preserve the existing file's permissions and link behavior. Only
-                    // serialization is staged; an I/O failure during overwrite can still truncate.
-                    using var buffer = new MemoryStream();
-                    serializer.Serialize(value, buffer);
-                    // The default MemoryStream exposes its buffer even if the serializer closed it.
-                    buffer.TryGetBuffer(out var bytes);
-                    using var writer = File.Open(fullPath, FileMode.Create);
-                    writer.Write(bytes.Array, bytes.Offset, bytes.Count);
-                    return true;
+                if (publishNewQueueFile) {
+                    // Queue paths are new GUIDs. Do not expose incomplete JSON to the queue.
+                    string pendingPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                    using (var pendingWriter = File.Open(pendingPath, FileMode.CreateNew)) {
+                        tempPath = pendingPath;
+                        serializer.Serialize(value, pendingWriter);
+                    }
+
+                    try {
+                        File.Move(pendingPath, fullPath);
+                        tempPath = null;
+                        return true;
+                    } catch (Exception ex) {
+                        // On Windows, another process such as a virus scanner can hold the new file open and block the move.
+                        // Save directly instead of losing the event.
+                        _resolver.GetLog().Warn($"Unable to move the new queue file, saving it directly: {ex.Message}");
+                    }
                 }
 
-                // Queue paths are new GUIDs. Do not expose incomplete JSON to the queue.
-                string pendingPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
-                using (var writer = File.Open(pendingPath, FileMode.CreateNew)) {
-                    tempPath = pendingPath;
-                    serializer.Serialize(value, writer);
-                }
-
-                File.Move(tempPath, fullPath);
-                tempPath = null;
+                // Preserve the existing file's permissions and link behavior. Only
+                // serialization is staged; an I/O failure during overwrite can still truncate.
+                using var buffer = new MemoryStream();
+                serializer.Serialize(value, buffer);
+                // The default MemoryStream exposes its buffer even if the serializer closed it.
+                buffer.TryGetBuffer(out var bytes);
+                using var writer = File.Open(fullPath, FileMode.Create);
+                writer.Write(bytes.Array, bytes.Offset, bytes.Count);
                 return true;
             } catch (Exception ex) {
                 _resolver.GetLog().Error(ex.Message, exception: ex);
