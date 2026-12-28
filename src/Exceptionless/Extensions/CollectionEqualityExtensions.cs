@@ -9,6 +9,10 @@ namespace Exceptionless {
         // Collections nested deeper than this fall back to their own Equals/GetHashCode, which keeps self-referencing collections from overflowing the stack.
         private const int MAX_NESTED_DEPTH = 5;
 
+        // A collection with more items than this, including the items of its nested collections, falls back to its own Equals/GetHashCode.
+        // Events are hashed on the caller's thread, so a large array or a collection that refers to itself many times can't be walked in full.
+        private const int MAX_ITEMS = 1000;
+
         public static bool CollectionEquals<T>(this IEnumerable<T> source, IEnumerable<T> other) {
             if (source == null && other == null)
                 return true;
@@ -127,7 +131,21 @@ namespace Exceptionless {
         /// <summary>
         /// Compares arrays, lists and dictionaries by content and everything else with <see cref="object.Equals(object)" />.
         /// </summary>
-        internal static bool ValueEquals(object source, object other, int depth = 0) {
+        internal static bool ValueEquals(object source, object other) {
+            if (ReferenceEquals(source, other))
+                return true;
+
+            if (source == null || other == null)
+                return false;
+
+            if (!IsCollection(source) || !IsCollection(other))
+                return source.Equals(other);
+
+            // Equal collections must have equal hashes. This also skips collections that are too large to compare by content.
+            return GetValueHashCode(source) == GetValueHashCode(other) && ContentEquals(source, other, 0);
+        }
+
+        private static bool ContentEquals(object source, object other, int depth) {
             if (ReferenceEquals(source, other))
                 return true;
 
@@ -140,7 +158,7 @@ namespace Exceptionless {
                         return false;
 
                     foreach (DictionaryEntry entry in sourceDictionary) {
-                        if (!otherDictionary.Contains(entry.Key) || !ValueEquals(entry.Value, otherDictionary[entry.Key], depth + 1))
+                        if (!otherDictionary.Contains(entry.Key) || !ContentEquals(entry.Value, otherDictionary[entry.Key], depth + 1))
                             return false;
                     }
 
@@ -155,7 +173,7 @@ namespace Exceptionless {
 
                     var otherEnumerator = otherList.GetEnumerator();
                     foreach (object item in sourceList) {
-                        if (!otherEnumerator.MoveNext() || !ValueEquals(item, otherEnumerator.Current, depth + 1))
+                        if (!otherEnumerator.MoveNext() || !ContentEquals(item, otherEnumerator.Current, depth + 1))
                             return false;
                     }
 
@@ -169,19 +187,38 @@ namespace Exceptionless {
         /// <summary>
         /// Hashes arrays and lists by content in order, dictionaries by content regardless of order and everything else with <see cref="object.GetHashCode" />.
         /// </summary>
-        internal static int GetValueHashCode(object value, int depth = 0) {
+        internal static int GetValueHashCode(object value) {
             if (value == null)
+                return 0;
+
+            if (IsCollection(value)) {
+                int remainingItems = MAX_ITEMS;
+                int hashCode = GetContentHashCode(value, 0, ref remainingItems);
+                if (remainingItems >= 0)
+                    return hashCode;
+            }
+
+            return value.GetHashCode();
+        }
+
+        private static int GetContentHashCode(object value, int depth, ref int remainingItems) {
+            // Once there are too many items the result isn't used.
+            if (value == null || remainingItems < 0)
                 return 0;
 
             if (IsNestedModel(value, depth))
                 return RuntimeHelpers.GetHashCode(value);
 
-            if (depth < MAX_NESTED_DEPTH) {
+            if (depth < MAX_NESTED_DEPTH && IsCollection(value)) {
+                remainingItems -= ((ICollection)value).Count;
+                if (remainingItems < 0)
+                    return 0;
+
                 unchecked {
                     if (value is IDictionary dictionary) {
                         var entryHashes = new List<int>(dictionary.Count);
                         foreach (DictionaryEntry entry in dictionary)
-                            entryHashes.Add((GetValueHashCode(entry.Key, depth + 1) * 397) ^ GetValueHashCode(entry.Value, depth + 1));
+                            entryHashes.Add((GetContentHashCode(entry.Key, depth + 1, ref remainingItems) * 397) ^ GetContentHashCode(entry.Value, depth + 1, ref remainingItems));
 
                         entryHashes.Sort();
                         int hashCode = 23;
@@ -189,12 +226,10 @@ namespace Exceptionless {
                             hashCode = (hashCode * 397) ^ entryHash;
 
                         return hashCode;
-                    }
-
-                    if (IsList(value)) {
+                    } else {
                         int hashCode = 17;
                         foreach (object item in (IList)value)
-                            hashCode = (hashCode * 397) ^ GetValueHashCode(item, depth + 1);
+                            hashCode = (hashCode * 397) ^ GetContentHashCode(item, depth + 1, ref remainingItems);
 
                         return hashCode;
                     }
@@ -207,6 +242,8 @@ namespace Exceptionless {
         // Models hash and compare their own collections, which starts again at depth 0. An event in one of its own collections
         // would never end, so models inside a nested collection are only equal to themselves.
         private static bool IsNestedModel(object value, int depth) => depth > 0 && value is IData;
+
+        private static bool IsCollection(object value) => value is IDictionary || IsList(value);
 
         // Lists that describe their own schema can't be identified by their items alone. For example, enumerating a
         // Json.NET JObject loses the property names, so { "a": 1 } and { "b": 1 } would look the same.

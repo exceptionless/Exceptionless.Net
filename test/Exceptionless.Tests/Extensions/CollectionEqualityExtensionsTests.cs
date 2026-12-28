@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Exceptionless.Json.Linq;
+using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Xunit;
 
@@ -170,6 +171,52 @@ namespace Exceptionless.Tests.Extensions {
 
             // Assert
             Assert.Equal(firstHash, secondHash);
+        }
+
+        [Theory]
+        [InlineData(1000, 1)]
+        [InlineData(1001, 2)]
+        public void GetHashCode_CollectionSize_OnlyGroupsUpToItemLimit(int count, int expectedDistinct) {
+            // Arrange
+            var requests = new[] { new byte[count], new byte[count] }.Select(CreateRequestInfoWithData).ToArray();
+
+            // Act
+            int distinctHashes = requests.Select(r => r.GetHashCode()).Distinct().Count();
+            int distinctRequests = requests.Distinct().Count();
+
+            // Assert
+            Assert.Equal(expectedDistinct, distinctHashes);
+            Assert.Equal(expectedDistinct, distinctRequests);
+        }
+
+        // Counting nested items also stops a list that refers to itself many times from being walked over and over.
+        [Theory]
+        [InlineData(24, 1)]
+        [InlineData(25, 2)]
+        public void GetHashCode_NestedCollectionSize_OnlyGroupsUpToItemLimit(int count, int expectedDistinct) {
+            // Arrange
+            var requests = Enumerable.Range(0, 2).Select(_ => CreateRequestInfoWithData(Enumerable.Repeat(new int[40], count).ToList())).ToArray();
+
+            // Act
+            int distinctHashes = requests.Select(r => r.GetHashCode()).Distinct().Count();
+            int distinctRequests = requests.Distinct().Count();
+
+            // Assert
+            Assert.Equal(expectedDistinct, distinctHashes);
+            Assert.Equal(expectedDistinct, distinctRequests);
+        }
+
+        [Fact]
+        public void Equals_DictionaryKeysWithDifferentCase_MatchesHashCode() {
+            // Arrange
+            var first = CreateRequestInfoWithData(new DataDictionary { { "ID", 1 } });
+            var second = CreateRequestInfoWithData(new DataDictionary { { "id", 1 } });
+
+            // Act
+            bool areEqual = first.Equals(second);
+
+            // Assert
+            Assert.Equal(first.GetHashCode() == second.GetHashCode(), areEqual);
         }
 
         private static object CreateCollection<T>(string kind, T value) {
