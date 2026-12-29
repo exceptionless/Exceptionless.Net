@@ -114,6 +114,7 @@ namespace Exceptionless.AspNetCore {
                     while ((numRead = inputStream.ReadBlock(buffer, 0, bufferSize)) > 0 && (sb.Length + numRead) <= contentLength) {
                         sb.Append(buffer, 0, numRead);
                     }
+
                     string postData = sb.ToString();
 
                     context.Request.Body.Position = originalPosition;

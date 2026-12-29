@@ -47,10 +47,12 @@ namespace Exceptionless.Extensions {
                     sb.Append(Uri.EscapeDataString(p.Key));
                     sb.Append('=');
                 }
+
                 if (p.Value != null)
                     sb.Append(EscapeUriDataStringRfc3986(p.Value));
                 sb.Append('&');
             }
+
             sb.Length--; // remove trailing &
 
             return sb.ToString();

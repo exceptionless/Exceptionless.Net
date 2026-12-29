@@ -559,6 +559,7 @@ namespace Exceptionless {
                     if (thumbprint.Equals(ca.Certificate.Thumbprint, StringComparison.OrdinalIgnoreCase))
                         return true;
                 }
+
                 return false;
             };
         }
