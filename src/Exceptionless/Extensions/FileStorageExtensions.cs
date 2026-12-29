@@ -107,6 +107,12 @@ namespace Exceptionless.Extensions {
 
                     try {
                         var ev = storage.GetObject<Event>(file.Path);
+                        if (ev == null) {
+                            // The storage logs the reason. The attempt is counted, so cleanup removes the file once it reaches the maximum.
+                            storage.ReleaseFile(file);
+                            continue;
+                        }
+
                         events.Add(Tuple.Create(file, ev));
                         if (events.Count == batchSize)
                             break;

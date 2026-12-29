@@ -2,7 +2,9 @@
 using System.IO;
 using Xunit;
 using Exceptionless.Dependency;
+using Exceptionless.Extensions;
 using Exceptionless.Logging;
+using Exceptionless.Models;
 using Exceptionless.Serializer;
 using Exceptionless.Storage;
 
@@ -32,6 +34,40 @@ namespace Exceptionless.Tests.Storage {
             Assert.True(storage.Folder.EndsWith("Queue" + Path.DirectorySeparatorChar) || storage.Folder.EndsWith("Queue" + Path.AltDirectorySeparatorChar), storage.Folder);
         }
 
+
+        [Fact]
+        public void GetEventBatch_UnreadableFile_IsSkippedAndKeptUntilMaxAttempts() {
+            // Arrange
+            const string queueName = "unreadable";
+            var storage = GetStorage();
+            storage.DeleteFiles(storage.GetObjectList(Path.Combine(queueName, "q", "*")));
+            storage.Enqueue(queueName, new Event { Type = Event.KnownTypes.Log, Message = "incomplete" });
+            string path = Path.Combine("temp", Assert.Single(storage.GetQueueFiles(queueName)).Path);
+            File.WriteAllText(path, File.ReadAllText(path).Substring(0, 20));
+            storage.Enqueue(queueName, new Event { Type = Event.KnownTypes.Log, Message = "readable" });
+
+            // Act
+            var batch = storage.GetEventBatch(queueName);
+            storage.DeleteBatch(batch);
+
+            // Assert
+            Assert.Equal("readable", Assert.Single(batch).Item2.Message);
+            Assert.Equal(1, Assert.Single(storage.GetQueueFiles(queueName)).GetAttempts());
+
+            // Act
+            storage.CleanupQueueFiles(queueName, maxAttempts: 2);
+            var retry = storage.GetEventBatch(queueName);
+
+            // Assert
+            Assert.Empty(retry);
+            Assert.Equal(2, Assert.Single(storage.GetQueueFiles(queueName)).GetAttempts());
+
+            // Act
+            storage.CleanupQueueFiles(queueName, maxAttempts: 2);
+
+            // Assert
+            Assert.Empty(storage.GetQueueFiles(queueName));
+        }
 
         [Fact]
         public void Get_Save_Object_Multiple_Test() {
