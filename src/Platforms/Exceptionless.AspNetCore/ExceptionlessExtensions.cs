@@ -71,7 +71,8 @@ namespace Exceptionless {
             var contextAccessor = app.ApplicationServices.GetService<IHttpContextAccessor>();
 
             // Startup can submit a session start event, so the host environment has to be applied first.
-            client.Configuration.SetDefaultEnvironment(app.ApplicationServices.GetService<IHostEnvironment>()?.EnvironmentName);
+            var hostEnvironment = app.ApplicationServices.GetService<IHostEnvironment>();
+            client.Configuration.SetDefaultEnvironment(hostEnvironment?.EnvironmentName);
             client.Startup();
             client.Configuration.AddPlugin(new ExceptionlessAspNetCorePlugin(contextAccessor));
             client.Configuration.AddPlugin<IgnoreUserAgentPlugin>();

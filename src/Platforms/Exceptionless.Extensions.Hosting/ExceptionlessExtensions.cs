@@ -94,7 +94,9 @@ namespace Exceptionless {
                     client.Configuration.ReadFromEnvironmentalVariables();
 
                 configure?.Invoke(client.Configuration);
-                client.Configuration.SetDefaultEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName);
+
+                var hostEnvironment = sp.GetService<IHostEnvironment>();
+                client.Configuration.SetDefaultEnvironment(hostEnvironment?.EnvironmentName);
 
                 return client;
             });
@@ -115,7 +117,9 @@ namespace Exceptionless {
                     client.Configuration.ReadFromConfiguration(configuration);
 
                 configure?.Invoke(client.Configuration);
-                client.Configuration.SetDefaultEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName);
+
+                var hostEnvironment = sp.GetService<IHostEnvironment>();
+                client.Configuration.SetDefaultEnvironment(hostEnvironment?.EnvironmentName);
 
                 return client;
             });

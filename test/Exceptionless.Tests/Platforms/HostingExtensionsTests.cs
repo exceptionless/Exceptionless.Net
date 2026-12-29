@@ -28,7 +28,8 @@ namespace Exceptionless.Tests.Platforms {
             builder.AddExceptionless(client);
 
             using var services = builder.Services.BuildServiceProvider();
-            Assert.Equal(expectedEnvironment, services.GetRequiredService<ExceptionlessClient>().Configuration.Environment);
+            var registeredClient = services.GetRequiredService<ExceptionlessClient>();
+            Assert.Equal(expectedEnvironment, registeredClient.Configuration.Environment);
         }
 
         [Fact]
@@ -168,7 +169,8 @@ namespace Exceptionless.Tests.Platforms {
             builder.AddExceptionless(client);
 
             using (var services = builder.Services.BuildServiceProvider()) {
-                Assert.Same(client, services.GetRequiredService<ExceptionlessClient>());
+                var registeredClient = services.GetRequiredService<ExceptionlessClient>();
+                Assert.Same(client, registeredClient);
             }
 
             resolver.Verify(r => r.Dispose(), Times.Never);
