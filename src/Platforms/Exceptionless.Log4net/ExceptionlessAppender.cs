@@ -5,6 +5,7 @@ using log4net.Core;
 namespace Exceptionless.Log4net {
     public class ExceptionlessAppender : AppenderSkeleton {
         private ExceptionlessClient _client = ExceptionlessClient.Default;
+        private bool _ownsClient;
 
         public string ApiKey { get; set; }
         public string ServerUrl { get; set; }
@@ -24,6 +25,7 @@ namespace Exceptionless.Log4net {
                 // Rely on Logging Rules
                 config.SetDefaultMinLogLevel(Logging.LogLevel.Trace);
             });
+            _ownsClient = true;
         }
 
         protected override void Append(LoggingEvent loggingEvent) {
@@ -35,6 +37,24 @@ namespace Exceptionless.Log4net {
                 return;
 
             _client.SubmitFromLogEvent(loggingEvent);
+        }
+
+        /// <summary>
+        /// How long closing the appender waits for the queued events to be sent.
+        /// </summary>
+        internal TimeSpan CloseTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+        public override bool Flush(int millisecondsTimeout) {
+            return _client.TryProcessQueue(TimeSpan.FromMilliseconds(millisecondsTimeout), ErrorHandler);
+        }
+
+        protected override void OnClose() {
+            base.OnClose();
+
+            // The appender is closing either way, so the result doesn't matter here.
+            _client.TryProcessQueue(CloseTimeout, ErrorHandler);
+            if (_ownsClient)
+                ((IDisposable)_client).Dispose();
         }
     }
 }

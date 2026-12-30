@@ -42,6 +42,10 @@ When the API key is not on the appender, configure the root Exceptionless sectio
 
 log4net filters first, Exceptionless filters second. Use log4net thresholds to keep obvious noise out of the appender and Exceptionless `@@log:` settings for remote operational tuning.
 
+## Shutdown
+
+Call `LogManager.Shutdown()` before the process exits. Closing an appender sends its queued events and waits up to 30 seconds for them. `LogManager.Flush(millisecondsTimeout)` sends them without closing the appender. It returns `false` when events are still queued or being uploaded.
+
 ## Best Practices
 
 - Do not duplicate Exceptionless appenders across inherited log4net configuration files.
