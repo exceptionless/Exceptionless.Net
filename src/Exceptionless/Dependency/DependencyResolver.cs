@@ -25,6 +25,7 @@ namespace Exceptionless.Dependency {
 
         public static void RegisterDefaultServices(IDependencyResolver resolver) {
             resolver.Register(resolver);
+            var defaultServices = DefaultServices.For(resolver);
 
             var fileStorage = new Lazy<IObjectStorage>(() => resolver.Resolve<InMemoryObjectStorage>());
             resolver.Register(typeof(IObjectStorage), () => fileStorage.Value);
@@ -38,7 +39,7 @@ namespace Exceptionless.Dependency {
             var storageSerializer = new Lazy<IStorageSerializer>(() => resolver.Resolve<DefaultJsonSerializer>());
             resolver.Register(typeof(IStorageSerializer), () => storageSerializer.Value);
 
-            var eventQueue = new Lazy<IEventQueue>(() => resolver.Resolve<DefaultEventQueue>());
+            var eventQueue = new Lazy<IEventQueue>(() => defaultServices.Track(resolver.Resolve<DefaultEventQueue>()));
             resolver.Register(typeof(IEventQueue), () => eventQueue.Value);
 
             var submissionClient = new Lazy<ISubmissionClient>(() => resolver.Resolve<DefaultSubmissionClient>());
@@ -50,7 +51,7 @@ namespace Exceptionless.Dependency {
             var lastClientIdManager = new Lazy<ILastReferenceIdManager>(() => resolver.Resolve<DefaultLastReferenceIdManager>());
             resolver.Register(typeof(ILastReferenceIdManager), () => lastClientIdManager.Value);
 
-            var persistedClientData = new Lazy<PersistedDictionary>(() => new PersistedDictionary("client-data.json", resolver.Resolve<IObjectStorage>(), resolver.Resolve<IJsonSerializer>()));
+            var persistedClientData = new Lazy<PersistedDictionary>(() => defaultServices.Track(new PersistedDictionary("client-data.json", resolver.Resolve<IObjectStorage>(), resolver.Resolve<IJsonSerializer>())));
             resolver.Register(typeof(PersistedDictionary), () => persistedClientData.Value);
         }
     }
