@@ -1,4 +1,6 @@
 using System;
+using System.Text.Json;
+using Exceptionless.Dependency;
 using Exceptionless.Models;
 using Exceptionless.Tests.Log;
 using Exceptionless.Tests.Utility;
@@ -44,7 +46,26 @@ namespace Exceptionless.Tests {
 
             var builder = client.CreateEvent().AddObject(account, "Account", excludedPropertyNames: new[] { "Pin" });
 
-            Assert.Equal("{\"Name\":\"Alice\"}", builder.Target.Data["Account"]);
+            Assert.Equal("{\"name\":\"Alice\"}", builder.Target.Data["Account"]);
+        }
+
+        [Fact]
+        public void AddObject_ObjectThatFailsToSerialize_KeepsTheEventSerializable() {
+            // Arrange
+            using var client = CreateClient();
+            var builder = client.CreateLog("kept");
+
+            // Act
+            builder.AddObject(new ThrowingObject(), "Broken");
+
+            // Assert
+            using var document = JsonDocument.Parse(client.Configuration.Resolver.GetJsonSerializer().Serialize(builder.Target));
+            Assert.Equal("kept", document.RootElement.GetProperty("message").GetString());
+            Assert.Contains("Synthetic getter failure.", document.RootElement.GetProperty("data").GetProperty("Broken").GetString());
+        }
+
+        private sealed class ThrowingObject {
+            public string Failure => throw new InvalidOperationException("Synthetic getter failure.");
         }
 
         [Fact]

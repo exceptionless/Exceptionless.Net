@@ -182,6 +182,29 @@ namespace Exceptionless.Tests.Configuration {
         }
 
         [Fact]
+        public void GetTypeAndSourceSettings_WithConcurrentColdCache_ReturnsConfiguredValues() {
+            // Arrange
+            var options = new ParallelOptions {
+                CancellationToken = TestContext.Current.CancellationToken,
+                MaxDegreeOfParallelism = 8
+            };
+
+            // Act & Assert
+            for (int iteration = 0; iteration < 256; iteration++) {
+                var settings = new SettingsDictionary {
+                    { "@@log:*", "Info" },
+                    { "@@log:Source1", "Trace" },
+                    { "@@feature:Source1", "false" }
+                };
+
+                Parallel.For(0, 32, options, _ => {
+                    Assert.Equal(LogLevel.Trace, settings.GetMinLogLevel("Source1"));
+                    Assert.False(settings.GetTypeAndSourceEnabled("feature", "Source1"));
+                });
+            }
+        }
+
+        [Fact]
         public void LogLevels_GetMinLogLevel_Settings_Order() {
             var settings = new SettingsDictionary {{"@@log:", "Info"}, {"@@log:*", "Debug"}};
             Assert.Equal(LogLevel.Info, settings.GetMinLogLevel(null));
