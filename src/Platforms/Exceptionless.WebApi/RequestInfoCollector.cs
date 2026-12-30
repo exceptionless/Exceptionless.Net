@@ -58,7 +58,7 @@ namespace Exceptionless.ExtendedData {
             return info;
         }
 
-        private static readonly List<string> _ignoredHeaders = new List<string> {
+        private static readonly HashSet<string> _ignoredHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "Authorization",
             "Cookie",
             "Host",
