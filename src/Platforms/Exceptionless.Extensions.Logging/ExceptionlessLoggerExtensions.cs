@@ -35,7 +35,7 @@ namespace Exceptionless {
             if (client == null)
                 throw new ArgumentNullException(nameof(client));
 
-            builder.AddProvider(new ExceptionlessLoggerProvider(client));
+            builder.Services.AddSingleton<ILoggerProvider>(_ => new ExceptionlessLoggerProvider(client));
             return builder;
         }
 
@@ -60,7 +60,7 @@ namespace Exceptionless {
             if (String.IsNullOrEmpty(apiKey) && String.IsNullOrEmpty(serverUrl))
                 return builder.AddExceptionless();
 
-            builder.AddProvider(new ExceptionlessLoggerProvider(config => {
+            builder.Services.AddSingleton<ILoggerProvider>(_ => new ExceptionlessLoggerProvider(config => {
                 if (!String.IsNullOrEmpty(apiKey) && apiKey != "API_KEY_HERE")
                     config.ApiKey = apiKey;
                 if (!String.IsNullOrEmpty(serverUrl))
@@ -76,10 +76,13 @@ namespace Exceptionless {
         /// Adds Exceptionless to the logging pipeline using a new client configured with the provided action.
         /// </summary>
         /// <param name="builder">The <see cref="ILoggingBuilder"/>.</param>
-        /// <param name="configure">An <see cref="Action{ExceptionlessConfiguration}"/> that applies additional settings and plugins. The project api key must be specified.</param>
+        /// <param name="configure">An <see cref="Action{ExceptionlessConfiguration}"/> that applies additional settings and plugins. The project api key must be specified. Runs when logging is first resolved, not at registration.</param>
         /// <returns>The <see cref="ILoggerFactory"/>.</returns>
         public static ILoggingBuilder AddExceptionless(this ILoggingBuilder builder, Action<ExceptionlessConfiguration> configure) {
-            builder.AddProvider(new ExceptionlessLoggerProvider(configure));
+            if (configure == null)
+                throw new ArgumentNullException(nameof(configure));
+
+            builder.Services.AddSingleton<ILoggerProvider>(_ => new ExceptionlessLoggerProvider(configure));
             return builder;
         }
 

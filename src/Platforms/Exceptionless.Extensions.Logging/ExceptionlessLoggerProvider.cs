@@ -21,7 +21,7 @@ namespace Exceptionless.Extensions.Logging {
         /// </summary>
         /// <param name="configure">An <see cref="Action{ExceptionlessConfiguration}"/> which will be used to configure created loggers.</param>
         public ExceptionlessLoggerProvider(Action<ExceptionlessConfiguration> configure) {
-            _client = ExceptionlessClient.Default;
+            _client = new ExceptionlessClient();
 
             // Rely on Logging Rules
             _client.Configuration.SetDefaultMinLogLevel(Exceptionless.Logging.LogLevel.Trace);
