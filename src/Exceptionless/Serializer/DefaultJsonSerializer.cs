@@ -1,41 +1,74 @@
 using System;
-using System.Collections;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
-using System.Reflection;
 using System.Text;
-using Exceptionless.Extensions;
 using Exceptionless.Json;
 using Exceptionless.Json.Converters;
 using Exceptionless.Json.Serialization;
 
 namespace Exceptionless.Serializer {
     public class DefaultJsonSerializer : IJsonSerializer, IStorageSerializer {
+        private static readonly Encoding _utf8NoBom = new UTF8Encoding(false, false);
+        private static readonly EventHandler<Json.Serialization.ErrorEventArgs> _ignoreErrorHandler = (sender, args) => { args.ErrorContext.Handled = true; };
+
         private readonly JsonSerializerSettings _serializerSettings;
+        private readonly JsonSerializerSettings _serializerSettingsIgnoreErrors;
 
         public DefaultJsonSerializer() {
+            var contractResolver = new DefaultContractResolver();
+            var converters = new JsonConverter[] {
+                new StringEnumConverter(),
+                new DataDictionaryConverter(),
+                new RequestInfoConverter()
+            };
+
             _serializerSettings = new JsonSerializerSettings {
                 ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
                 PreserveReferencesHandling = PreserveReferencesHandling.None,
                 FloatParseHandling = FloatParseHandling.Decimal,
-                ContractResolver = new ExceptionlessContractResolver()
+                ContractResolver = contractResolver
             };
 
-            _serializerSettings.Converters.Add(new StringEnumConverter());
-            _serializerSettings.Converters.Add(new DataDictionaryConverter());
-            _serializerSettings.Converters.Add(new RequestInfoConverter());
+            _serializerSettingsIgnoreErrors = new JsonSerializerSettings {
+                ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
+                PreserveReferencesHandling = PreserveReferencesHandling.None,
+                FloatParseHandling = FloatParseHandling.Decimal,
+                ContractResolver = contractResolver,
+                Error = _ignoreErrorHandler
+            };
+
+            foreach (var converter in converters) {
+                _serializerSettings.Converters.Add(converter);
+                _serializerSettingsIgnoreErrors.Converters.Add(converter);
+            }
         }
 
         public virtual void Serialize<T>(T data, Stream outputStream) {
-            using (var writer = new StreamWriter(outputStream, new UTF8Encoding(false, true), 0x400, true)) {
+            using (var writer = new StreamWriter(outputStream, new UTF8Encoding(false, true), 1024, true)) {
                 writer.Write(Serialize(data));
             }
         }
 
+        internal void SerializeToStream(object model, Stream outputStream, string[] exclusions = null, int maxDepth = 10, bool continueOnSerializationError = true) {
+            if (model == null)
+                return;
+
+            using (var writer = new StreamWriter(outputStream, _utf8NoBom, 1024, true)) {
+                SerializeToWriter(model, writer, exclusions, maxDepth, continueOnSerializationError);
+            }
+        }
+
         public virtual T Deserialize<T>(Stream inputStream) {
-            using (var reader = new StreamReader(inputStream, Encoding.UTF8, true, 0x400, true)) {
-                return (T)Deserialize(reader.ReadToEnd(), typeof(T));
+            if (GetType() != typeof(DefaultJsonSerializer)) {
+                using (var reader = new StreamReader(inputStream, Encoding.UTF8, true, 1024, true)) {
+                    return (T)Deserialize(reader.ReadToEnd(), typeof(T));
+                }
+            }
+
+            using (var reader = new StreamReader(inputStream, Encoding.UTF8, true, 1024, true))
+            using (var jsonReader = new JsonTextReader(reader)) {
+                var serializer = JsonSerializer.Create(_serializerSettings);
+                serializer.CheckAdditionalContent = true;
+                return serializer.Deserialize<T>(jsonReader);
             }
         }
 
@@ -43,21 +76,16 @@ namespace Exceptionless.Serializer {
             if (model == null)
                 return null;
 
-            var serializer = JsonSerializer.Create(_serializerSettings);
-            if (maxDepth < 1)
-                maxDepth = Int32.MaxValue;
-
-            using (var sw = new StringWriter()) {
-                using (var jw = new JsonTextWriterWithExclusions(sw, exclusions)) {
-                    Func<JsonProperty, object, bool> include = (property, value) => ShouldSerialize(jw, property, value, maxDepth, exclusions);
-                    serializer.ContractResolver = new ExceptionlessContractResolver(include);
-                    if (continueOnSerializationError)
-                        serializer.Error += (sender, args) => { args.ErrorContext.Handled = true; };
-                    
-                    serializer.Serialize(jw, model);
-                }
-
+            using (var sw = new StringWriter(new StringBuilder(256))) {
+                SerializeToWriter(model, sw, exclusions, maxDepth, continueOnSerializationError);
                 return sw.ToString();
+            }
+        }
+
+        private void SerializeToWriter(object model, TextWriter textWriter, string[] exclusions, int maxDepth, bool continueOnSerializationError) {
+            var serializer = JsonSerializer.Create(continueOnSerializationError ? _serializerSettingsIgnoreErrors : _serializerSettings);
+            using (var jw = new JsonTextWriterWithExclusions(textWriter, exclusions, maxDepth)) {
+                serializer.Serialize(jw, model);
             }
         }
 
@@ -66,20 +94,6 @@ namespace Exceptionless.Serializer {
                 return null;
 
             return JsonConvert.DeserializeObject(json, type, _serializerSettings);
-        }
-
-        private bool ShouldSerialize(JsonTextWriterWithDepth jw, JsonProperty property, object obj, int maxDepth, string[] excludedPropertyNames) {
-            try {
-                if (excludedPropertyNames != null && excludedPropertyNames.Length > 0 && (property.UnderlyingName.AnyWildcardMatches(excludedPropertyNames, ignoreCase: true) || property.PropertyName.AnyWildcardMatches(excludedPropertyNames, ignoreCase: true)))
-                    return false;
-
-                bool isPrimitiveType = DefaultContractResolver.IsJsonPrimitiveType(property.PropertyType);
-                bool isPastMaxDepth = !(isPrimitiveType ? jw.CurrentDepth <= maxDepth : jw.CurrentDepth < maxDepth);
-                if (isPastMaxDepth)
-                    return false;
-            } catch (Exception) {}
-
-            return true;
         }
     }
 }
