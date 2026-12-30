@@ -10,6 +10,22 @@ The definition of the word exceptionless is: to be without exception. [Exception
 
 ## Using Exceptionless
 
+Install the core package from [NuGet](https://www.nuget.org/packages/Exceptionless/):
+
+```bash
+dotnet add package Exceptionless
+```
+
+Then start the client as early as possible in `Program.cs`, with the API key of your Exceptionless project:
+
+```csharp
+using Exceptionless;
+
+ExceptionlessClient.Default.Startup("YOUR_API_KEY");
+```
+
+ASP.NET Core, WPF, and Windows Forms have their own packages. See the [.NET client guide](https://exceptionless.com/docs/clients/dotnet/) to choose one.
+
 Refer to the Exceptionless documentation here: [Exceptionless Docs](https://exceptionless.com/docs/).
 
 ## Getting Started (Development)
