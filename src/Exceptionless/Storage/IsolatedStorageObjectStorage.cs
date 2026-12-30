@@ -240,6 +240,7 @@ namespace Exceptionless.Storage {
                     return String.IsNullOrEmpty(path) ? directory : Path.Combine(Path.GetFullPath(directory), path);
                 }
             } catch { }
+
             return null;
         }
     }

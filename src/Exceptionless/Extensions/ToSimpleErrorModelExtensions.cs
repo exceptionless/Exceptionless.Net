@@ -72,6 +72,7 @@ namespace Exceptionless.Extensions {
                     } catch (Exception ex) {
                         log.Error(typeof(ExceptionlessClient), ex, String.Format("Error getting extra exception property {0} value: {1}", p.Name, ex.Message));
                     }
+
                     return null;
                 });
 
