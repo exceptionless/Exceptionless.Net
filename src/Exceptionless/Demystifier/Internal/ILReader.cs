@@ -66,6 +66,10 @@ namespace System.Diagnostics.Internal
                         return null;
                     }
 
+                case OperandType.InlineField: // CUSTOM: Keep the token so that callers can resolve the field.
+                    MetadataToken = ReadInt();
+                    return null;
+
                 case OperandType.InlineNone:
                     inlineLength = 0;
                     break;
@@ -81,7 +85,6 @@ namespace System.Diagnostics.Internal
                     break;
 
                 case OperandType.InlineBrTarget:
-                case OperandType.InlineField:
                 case OperandType.InlineI:
                 case OperandType.InlineString:
                 case OperandType.InlineSig:

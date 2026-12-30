@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 #endif
 using System.Security;
+using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Dependency;
 using Exceptionless.Extensions;
@@ -420,6 +421,171 @@ namespace Exceptionless.Tests.Plugins {
             }
         }
 #endif
+
+        private static class FailingStaticConstructor {
+            private static readonly Func<int> _factory = () => throw new InvalidOperationException("real cause");
+            private static readonly int _value = _factory();
+
+            public static int GetValue() => _value;
+        }
+
+        [Fact]
+        public void ToErrorModel_LambdaFailsInStaticConstructor_PreservesInnerStackTrace() {
+            // Arrange
+            var client = CreateClient();
+            var exception = Assert.Throws<TypeInitializationException>(() => FailingStaticConstructor.GetValue());
+            var expected = new System.Diagnostics.StackTrace(exception.InnerException, false).GetFrames();
+
+            string stackTrace = exception.StackTrace;
+
+            // Act
+            var error = exception.ToErrorModel(client);
+            var secondError = exception.ToErrorModel(client);
+
+            // Assert
+            Assert.Equal(2, expected.Length);
+            Assert.NotEmpty(error.StackTrace);
+            Assert.Equal(error.StackTrace.Count, secondError.StackTrace.Count);
+            Assert.Equal(stackTrace, exception.StackTrace);
+            Assert.Equal("real cause", error.Inner.Message);
+            Assert.Equal(expected.Select(f => f.GetMethod().Name), error.Inner.StackTrace.Select(f => f.Name));
+        }
+
+        private static class FailingStaticConstructorForSimpleError {
+            private static readonly Func<int> _factory = () => throw new InvalidOperationException("real cause");
+            private static readonly int _value = _factory();
+
+            public static int GetValue() => _value;
+        }
+
+        [Fact]
+        public void ToSimpleErrorModel_LambdaFailsInStaticConstructor_PreservesOuterStackTrace() {
+            // Arrange
+            var client = CreateClient();
+            var exception = Assert.Throws<TypeInitializationException>(() => FailingStaticConstructorForSimpleError.GetValue());
+
+            // Act
+            var error = exception.ToSimpleErrorModel(client);
+
+            // Assert
+            Assert.Contains(nameof(ToSimpleErrorModel_LambdaFailsInStaticConstructor_PreservesOuterStackTrace), error.StackTrace);
+            Assert.Contains(nameof(FailingStaticConstructorForSimpleError), error.Inner.StackTrace);
+            Assert.Equal(error.StackTrace, exception.StackTrace);
+        }
+
+        private static class FailingStaticConstructorForInnerException {
+            private static readonly Func<int> _factory = () => throw new InvalidOperationException("real cause");
+            private static readonly int _value = _factory();
+
+            public static int GetValue() => _value;
+        }
+
+        [Fact]
+        public void EnhancedStackTrace_OnlyInnerExceptionOfFailedStaticConstructor_PreservesOuterStackTrace() {
+            // Arrange
+            var exception = Assert.Throws<TypeInitializationException>(() => FailingStaticConstructorForInnerException.GetValue());
+            string stackTrace = exception.StackTrace;
+
+            // Act
+            var trace = new System.Diagnostics.EnhancedStackTrace(exception.InnerException);
+
+            // Assert
+            Assert.Equal(2, trace.FrameCount);
+            Assert.EndsWith($"{nameof(FailingStaticConstructorForInnerException)}._factory()", trace.GetFrame(0).ToString());
+            Assert.Equal(stackTrace, exception.StackTrace);
+        }
+
+        private static class StaticConstructorWaitingForReport {
+            // Only a type with a static field shows the problem, because reading that field is what waited.
+            public static readonly object Field = new();
+
+            static StaticConstructorWaitingForReport() {
+                var thread = new Thread(() => {
+                    try {
+                        throw new InvalidOperationException("background");
+                    } catch (InvalidOperationException ex) {
+                        StaticConstructorReport.Trace = new System.Diagnostics.EnhancedStackTrace(ex);
+                    }
+                }) { IsBackground = true };
+
+                thread.Start();
+                StaticConstructorReport.IsFinished = thread.Join(TimeSpan.FromSeconds(30));
+            }
+
+            public static void Initialize() { }
+        }
+
+        private static class StaticConstructorReport {
+            public static System.Diagnostics.EnhancedStackTrace Trace;
+            public static bool IsFinished;
+        }
+
+        [Fact]
+        public void EnhancedStackTrace_LambdaFailsWhileStaticConstructorIsRunning_DoesNotWaitForIt() {
+            // Act
+            StaticConstructorWaitingForReport.Initialize();
+
+            // Assert
+            Assert.True(StaticConstructorReport.IsFinished);
+            Assert.EndsWith("+() => { }", StaticConstructorReport.Trace.GetFrame(0).ToString());
+        }
+
+        private static class StaticLambdaFields {
+            public static readonly Func<int> First = () => throw new InvalidOperationException("first");
+            public static readonly Func<int> Second = () => throw new InvalidOperationException("second");
+        }
+
+        [Fact]
+        public void EnhancedStackTrace_LambdaInStaticField_UsesFieldName() {
+            // Arrange
+            var exception = Assert.Throws<InvalidOperationException>(() => StaticLambdaFields.Second());
+
+            // Act
+            var trace = new System.Diagnostics.EnhancedStackTrace(exception);
+
+            // Assert
+            Assert.EndsWith($"{nameof(StaticLambdaFields)}.{nameof(StaticLambdaFields.Second)}()", trace.GetFrame(0).ToString());
+        }
+
+        private sealed class StubStackTrace : System.Diagnostics.StackTrace {
+            private readonly System.Diagnostics.StackFrame[] _frames;
+
+            public StubStackTrace(params MethodBase[] methods) => _frames = methods.Select(m => new StubStackFrame(m)).ToArray();
+
+            public override System.Diagnostics.StackFrame[] GetFrames() => _frames;
+        }
+
+        private sealed class StubStackFrame : System.Diagnostics.StackFrame {
+            private readonly MethodBase _method;
+
+            public StubStackFrame(MethodBase method) => _method = method;
+
+            public override MethodBase GetMethod() => _method;
+
+            // A file name keeps the PDB lookup from reading the assembly of the mocked method.
+            public override string GetFileName() => "stub.cs";
+        }
+
+        [Fact]
+        public void GetFrames_MethodCannotBeResolved_PreservesAllFrames() {
+            // Arrange
+            var resolvable = typeof(ErrorPluginTests).GetMethod(nameof(WillPreserveLineBreaks));
+            var unresolvable = new Moq.Mock<MethodInfo>();
+            unresolvable.Setup(m => m.Name).Returns("Unresolvable");
+            unresolvable.Setup(m => m.DeclaringType).Returns(typeof(ErrorPluginTests));
+            unresolvable.Setup(m => m.Module).Returns(typeof(ErrorPluginTests).Module);
+            unresolvable.Setup(m => m.ReturnType).Returns(typeof(void));
+            unresolvable.Setup(m => m.GetCustomAttributes(Moq.It.IsAny<Type>(), Moq.It.IsAny<bool>())).Returns(Array.Empty<object>());
+            unresolvable.Setup(m => m.GetCustomAttributesData()).Returns(new List<CustomAttributeData>());
+            unresolvable.Setup(m => m.GetParameters()).Throws(new FileNotFoundException("missing assembly"));
+
+            // Act
+            var frames = System.Diagnostics.EnhancedStackTrace.GetFrames(new StubStackTrace(resolvable, unresolvable.Object, resolvable));
+
+            // Assert
+            Assert.Equal(new[] { resolvable.Name, "Unresolvable", resolvable.Name }, frames.Select(f => f.MethodInfo.Name));
+            Assert.EndsWith($"{nameof(ErrorPluginTests)}.Unresolvable(?)", frames[1].ToString());
+        }
 
         [Fact]
         public void WillPreserveLineBreaks() {

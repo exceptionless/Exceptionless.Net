@@ -9,6 +9,7 @@ using System.Collections.Generic.Enumerable;
 using System.Diagnostics.Internal;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -101,7 +102,20 @@ namespace System.Diagnostics
             return frames;
         }
 
+        // CUSTOM: A method that can't be resolved keeps its raw name, so it doesn't drop the other frames.
         public static ResolvedMethod GetMethodDisplayString(MethodBase originMethod)
+        {
+            try
+            {
+                return ResolveMethodDisplayString(originMethod);
+            }
+            catch
+            {
+                return new ResolvedMethod { DeclaringType = originMethod.DeclaringType, Name = originMethod.Name };
+            }
+        }
+
+        private static ResolvedMethod ResolveMethodDisplayString(MethodBase originMethod)
         {
             var method = originMethod;
 
@@ -165,24 +179,11 @@ namespace System.Diagnostics
                         {
                             // TODO: diagnose type's generic type arguments from frame's "this" or something
                         }
-                        else
+                        else if (GetAssignedField(method, originMethod) is { } field)
                         {
-                            var fields = type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                            foreach (var field in fields)
-                            {
-                                var value = field.GetValue(field);
-                                if (value is Delegate d && d.Target is not null)
-                                {
-                                    if (ReferenceEquals(d.Method, originMethod) &&
-                                        d.Target.ToString() == originMethod.DeclaringType?.ToString())
-                                    {
-                                        methodDisplayInfo.Name = field.Name;
-                                        methodDisplayInfo.IsLambda = false;
-                                        method = originMethod;
-                                        break;
-                                    }
-                                }
-                            }
+                            methodDisplayInfo.Name = field.Name;
+                            methodDisplayInfo.IsLambda = false;
+                            method = originMethod;
                         }
                     }
                 }
@@ -261,6 +262,49 @@ namespace System.Diagnostics
             }
 
             return methodDisplayInfo;
+        }
+
+        // CUSTOM: Finds the static field a lambda is assigned to from the static constructor's IL. Reading the field values instead
+        // waits for a static constructor that is still running, and rethrows the exception of one that failed, erasing its stack trace.
+        // Returns null unless the lambda is assigned directly: in "Field = Wrap(() => ...)" the field can hold another delegate.
+        private static FieldInfo? GetAssignedField(MethodBase staticConstructor, MethodBase lambda)
+        {
+            try
+            {
+                if (staticConstructor.GetMethodBody()?.GetILAsByteArray() is not { } il)
+                {
+                    return null;
+                }
+
+                var reader = new ILReader(il);
+                var isLambda = false;
+                while (reader.Read(staticConstructor))
+                {
+                    if (reader.OpCode == OpCodes.Ldftn)
+                    {
+                        isLambda = reader.Operand == lambda;
+                    }
+                    else if (isLambda && reader.OpCode == OpCodes.Stsfld)
+                    {
+                        // The compiler can cache the delegate in a field of its own class first.
+                        var field = staticConstructor.Module.ResolveField(reader.MetadataToken);
+                        if (field?.DeclaringType == staticConstructor.DeclaringType)
+                        {
+                            return field;
+                        }
+                    }
+                    else if (reader.OpCode != OpCodes.Newobj && reader.OpCode != OpCodes.Dup)
+                    {
+                        isLambda = false;
+                    }
+                }
+            }
+            catch
+            {
+                // Keep the lambda name when the IL can't be interpreted.
+            }
+
+            return null;
         }
 
         private static bool IsFSharpAsync(MethodBase method)
