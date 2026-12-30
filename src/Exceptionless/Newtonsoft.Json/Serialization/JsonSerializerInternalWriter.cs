@@ -1230,6 +1230,12 @@ namespace Exceptionless.Json.Serialization
 
         private bool ShouldSerialize(JsonWriter writer, JsonProperty property, object target)
         {
+            // CUSTOM: check to see if property can be written.
+            if (!writer.ShouldWriteProperty(property))
+            {
+                return false;
+            }
+
             if (property.ShouldSerialize == null)
             {
                 return true;

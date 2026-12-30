@@ -474,6 +474,14 @@ namespace Exceptionless.Json
         }
 
         /// <summary>
+        /// CUSTOM: Return true if the property can be written.
+        /// </summary>
+        public virtual bool ShouldWriteProperty(Serialization.JsonProperty property)
+        {
+            return true;
+        }
+
+        /// <summary>
         /// Writes the property name of a name/value pair of a JSON object.
         /// </summary>
         /// <param name="name">The name of the property.</param>

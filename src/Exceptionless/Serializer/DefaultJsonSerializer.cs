@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
-using Exceptionless.Extensions;
 using Exceptionless.Json;
 using Exceptionless.Json.Converters;
 using Exceptionless.Json.Serialization;
@@ -19,7 +18,7 @@ namespace Exceptionless.Serializer {
                 ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
                 PreserveReferencesHandling = PreserveReferencesHandling.None,
                 FloatParseHandling = FloatParseHandling.Decimal,
-                ContractResolver = new ExceptionlessContractResolver()
+                ContractResolver = new DefaultContractResolver()
             };
 
             _serializerSettings.Converters.Add(new StringEnumConverter());
@@ -48,9 +47,7 @@ namespace Exceptionless.Serializer {
                 maxDepth = Int32.MaxValue;
 
             using (var sw = new StringWriter()) {
-                using (var jw = new JsonTextWriterWithExclusions(sw, exclusions)) {
-                    Func<JsonProperty, object, bool> include = (property, value) => ShouldSerialize(jw, property, value, maxDepth, exclusions);
-                    serializer.ContractResolver = new ExceptionlessContractResolver(include);
+                using (var jw = new JsonTextWriterWithExclusions(sw, exclusions, maxDepth)) {
                     if (continueOnSerializationError)
                         serializer.Error += (sender, args) => { args.ErrorContext.Handled = true; };
                     
@@ -66,20 +63,6 @@ namespace Exceptionless.Serializer {
                 return null;
 
             return JsonConvert.DeserializeObject(json, type, _serializerSettings);
-        }
-
-        private bool ShouldSerialize(JsonTextWriterWithDepth jw, JsonProperty property, object obj, int maxDepth, string[] excludedPropertyNames) {
-            try {
-                if (excludedPropertyNames != null && excludedPropertyNames.Length > 0 && (property.UnderlyingName.AnyWildcardMatches(excludedPropertyNames, ignoreCase: true) || property.PropertyName.AnyWildcardMatches(excludedPropertyNames, ignoreCase: true)))
-                    return false;
-
-                bool isPrimitiveType = DefaultContractResolver.IsJsonPrimitiveType(property.PropertyType);
-                bool isPastMaxDepth = !(isPrimitiveType ? jw.CurrentDepth <= maxDepth : jw.CurrentDepth < maxDepth);
-                if (isPastMaxDepth)
-                    return false;
-            } catch (Exception) {}
-
-            return true;
         }
     }
 }
