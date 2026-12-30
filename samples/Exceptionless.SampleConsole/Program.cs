@@ -255,6 +255,7 @@ namespace Exceptionless.SampleConsole {
                     Console.SetCursorPosition(0, i);
                     Console.Write(new string(' ', Console.WindowWidth));
                 }
+
                 Console.SetCursorPosition(currentPosition, currentLine);
             }
         }

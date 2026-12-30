@@ -346,6 +346,7 @@ namespace Exceptionless.Tests.Configuration {
                         if (i % 50 == 0) {
                             settings.Remove("@@log:Dynamic*");
                         }
+
                         if (i % 100 == 0) {
                             settings.Clear();
                             settings["@@log:*"] = "Info";

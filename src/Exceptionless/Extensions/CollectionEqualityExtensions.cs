@@ -92,6 +92,7 @@ namespace Exceptionless {
                     hashCode = (hashCode * 397) ^ itemHash;
                 }
             }
+
             return hashCode;
         }
 
@@ -122,6 +123,7 @@ namespace Exceptionless {
                     hashCode = (hashCode * 397) ^ kvpHash;
                 }
             }
+
             return hashCode;
         }
     }

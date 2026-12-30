@@ -79,8 +79,10 @@ namespace Exceptionless.Plugins.Default {
                     if (_mergedEvents.Count > 0) {
                         mergedEvent = _mergedEvents.Dequeue();
                     }
+
                     more = _mergedEvents.Count > 0;
                 }
+
                 mergedEvent?.Resubmit();
             } while (more);
         }
