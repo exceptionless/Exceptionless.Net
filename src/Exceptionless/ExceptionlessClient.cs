@@ -115,7 +115,7 @@ namespace Exceptionless {
             }
 
             try {
-                var response = await _submissionClient.Value.PostUserDescriptionAsync(referenceId, new UserDescription(email, description), Configuration, Configuration.Resolver.GetJsonSerializer());
+                var response = await _submissionClient.Value.PostUserDescriptionAsync(referenceId, new UserDescription(email, description), Configuration, Configuration.Resolver.GetJsonSerializer()).ConfigureAwait(false);
                 if (!response.Success)
                     _log.Value.FormattedError(typeof(ExceptionlessClient), response.Exception, "Failed to submit user email and description for event '{0}': {1} {2}", referenceId, response.StatusCode, response.Message);
 
