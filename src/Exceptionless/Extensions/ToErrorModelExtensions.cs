@@ -180,15 +180,14 @@ namespace Exceptionless {
         }
 
         private static void PopulateStackTrace(this Error error, List<Assembly> moduleAssemblies, Exception exception, IExceptionlessLog log) {
-            StackFrame[] frames = null;
+            List<StackFrame> frames = null;
             try {
-                var st = new EnhancedStackTrace(exception);
-                frames = st.GetFrames();
+                frames = EnhancedStackTrace.GetVisibleFrames(exception);
             } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error getting stack frames: {ex.Message}");
             }
 
-            if (frames is null || frames.Length is 0) {
+            if (frames is null || frames.Count is 0) {
                 log.Debug(typeof(ExceptionlessClient), $"Error {error.Message} contained no stack frames");
                 return;
             }
@@ -196,17 +195,20 @@ namespace Exceptionless {
             foreach (StackFrame frame in frames) {
                 var stackFrame = new Models.Data.StackFrame {
                     LineNumber = frame.GetFileLineNumber(),
-                    Column = frame.GetFileColumnNumber(),
-                    FileName = frame.GetFileName()
+                    Column = frame.GetFileColumnNumber()
                 };
 
                 try {
-                    stackFrame.Data["ILOffset"] = frame.GetILOffset();
+                    int offset = frame.GetILOffset();
+                    stackFrame.Data["ILOffset"] = offset;
 #if NET45
                     stackFrame.Data["NativeOffset"] = frame.GetNativeOffset();
 #endif
+
+                    // Reading the file name can throw on .NET Framework. It stays null for dynamic methods, which have no offset.
+                    stackFrame.FileName = frame.GetFileName() ?? (offset >= 0 ? String.Empty : null);
                 } catch (Exception ex) {
-                    log.Error(typeof(ExceptionlessClient), ex, $"Error populating StackFrame offset info: {ex.Message}");
+                    log.Error(typeof(ExceptionlessClient), ex, $"Error populating StackFrame location info: {ex.Message}");
                 }
 
                 try {
