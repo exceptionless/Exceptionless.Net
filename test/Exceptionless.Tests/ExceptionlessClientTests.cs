@@ -1,12 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Dependency;
 using Exceptionless.Logging;
 using Exceptionless.Models;
 using Exceptionless.Models.Data;
 using Exceptionless.Plugins;
+using Exceptionless.Queue;
 using Exceptionless.Storage;
 using Exceptionless.Submission;
 using Exceptionless.Tests.Log;
@@ -107,17 +109,23 @@ namespace Exceptionless.Tests {
 
         [Fact]
         public async Task CanSubmitManyMessages() {
-            var client = CreateClient();
-            client.Configuration.Resolver.Register<ISubmissionClient, MySubmissionClient>();
+            using var client = CreateClient();
+            var resolver = client.Configuration.Resolver;
+            resolver.Register<ISubmissionClient, MySubmissionClient>();
             client.Startup();
 
-            var submissionClient = client.Configuration.Resolver.Resolve<ISubmissionClient>() as MySubmissionClient;
+            var submissionClient = resolver.Resolve<ISubmissionClient>() as MySubmissionClient;
             Assert.NotNull(submissionClient);
             Assert.Equal(0, submissionClient.SubmittedEvents);
 
-            using var storage = client.Configuration.Resolver.Resolve<IObjectStorage>() as InMemoryObjectStorage;
+            using var storage = resolver.Resolve<IObjectStorage>() as InMemoryObjectStorage;
             Assert.NotNull(storage);
             Assert.Equal(0, storage.Count);
+
+            // Keep all events queued until the explicit flush, even on slow runners.
+            using var queue = new DefaultEventQueue(client.Configuration, resolver.GetLog(), submissionClient, storage,
+                resolver.GetJsonSerializer(), Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            resolver.Register<IEventQueue>(queue);
 
             const int iterations = 200;
             for (int i = 1; i <= iterations; i++) {
@@ -132,6 +140,7 @@ namespace Exceptionless.Tests {
 
             // Count could be higher due to persisted dictionaries via settings manager / other plugins
             Assert.InRange(storage.Count, iterations, iterations + 1);
+            Assert.Equal(0, submissionClient.SubmittedEvents);
 
             await client.ProcessQueueAsync();
             Assert.Equal(iterations, submissionClient.SubmittedEvents);
