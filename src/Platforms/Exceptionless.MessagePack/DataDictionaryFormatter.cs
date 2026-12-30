@@ -66,7 +66,7 @@ namespace Exceptionless.MessagePack {
         }
 
         public DataDictionary? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options) {
-            if (reader.IsNil)
+            if (reader.TryReadNil())
                 return null;
             
             var len = reader.ReadMapHeader();

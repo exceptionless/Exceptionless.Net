@@ -31,7 +31,7 @@
         public SimpleInnerError Inner { get; set; }
 
         protected bool Equals(SimpleInnerError other) {
-            return string.Equals(Message, other.Message) && string.Equals(Type, other.Type) && string.Equals(StackTrace, other.StackTrace) && Equals(Data, other.Data) && Equals(Inner, other.Inner);
+            return string.Equals(Message, other.Message) && string.Equals(Type, other.Type) && string.Equals(StackTrace, other.StackTrace) && Equals(Data, other.Data) && CollectionEqualityExtensions.InnerEquals(this, Inner, other, other.Inner);
         }
 
         public override bool Equals(object obj) {
@@ -50,7 +50,7 @@
                 hashCode = (hashCode * 397) ^ (Type == null ? 0 : Type.GetHashCode());
                 hashCode = (hashCode * 397) ^ (StackTrace == null ? 0 : StackTrace.GetHashCode());
                 hashCode = (hashCode * 397) ^ (Data == null ? 0 : Data.GetCollectionHashCode());
-                hashCode = (hashCode * 397) ^ (Inner == null ? 0 : Inner.GetHashCode());
+                hashCode = (hashCode * 397) ^ CollectionEqualityExtensions.GetInnerHashCode(this, Inner);
                 return hashCode;
             }
         }
