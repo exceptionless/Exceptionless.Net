@@ -66,7 +66,7 @@ namespace Exceptionless.MessagePack {
         }
 
         public DataDictionary? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options) {
-            if (reader.IsNil)
+            if (reader.TryReadNil())
                 return null;
             
             var len = reader.ReadMapHeader();
@@ -129,13 +129,16 @@ namespace Exceptionless.MessagePack {
                             dic.Add(key, value);
                             break;
                         }
-#if NETSTANDARD
                     case "ProcessArchitecture": {
-                        var value = reader.ReadInt32();
-                        dic.Add(key, (System.Runtime.InteropServices.Architecture)value);
+                        var value = options.Resolver.GetFormatter<object>().Deserialize(ref reader, options);
+
+                        // Versions before 4.5 stored the enum as an integer, which is read as a byte or an int depending on the version.
+                        if (value is byte or int)
+                            value = (System.Runtime.InteropServices.Architecture)System.Convert.ToInt32(value);
+
+                        dic.Add(key, value);
                         break;
                     }
-#endif
                     default: {
                             var value = options.Resolver.GetFormatter<object>().Deserialize(ref reader, options);
                             dic.Add(key, value);
