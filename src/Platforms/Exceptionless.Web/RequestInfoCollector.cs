@@ -129,6 +129,7 @@ namespace Exceptionless.ExtendedData {
                     while ((numRead = inputStream.ReadBlock(buffer, 0, bufferSize)) > 0 && (sb.Length + numRead) < maxDataToRead) {
                         sb.Append(buffer, 0, numRead);
                     }
+
                     string postData = sb.ToString();
 
                     context.Request.InputStream.Position = originalPosition;
