@@ -1,11 +1,13 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Exceptionless.Plugins;
 using Exceptionless.Plugins.Default;
 using Exceptionless.Models;
+using Exceptionless.Models.Data;
 using Exceptionless.Tests.Utility;
 using Xunit;
 using Exceptionless.Json;
@@ -134,6 +136,97 @@ namespace Exceptionless.Tests.Plugins {
                     }
                 }
             }
+        }
+
+        [Fact]
+        public void Run_IdenticalEventsWithHeaders_MergesDuplicates() {
+            // Arrange
+            var client = CreateClient();
+            var contexts = Enumerable.Range(0, 5).Select(_ => CreateRequestContext(client, "text/html")).ToList();
+
+            // Act
+            using (var duplicateCheckerPlugin = new DuplicateCheckerPlugin(TimeSpan.FromSeconds(60))) {
+                foreach (var context in contexts)
+                    duplicateCheckerPlugin.Run(context);
+            }
+
+            // Assert
+            Assert.Equal(new[] { false, true, true, true, true }, contexts.Select(c => c.Cancel));
+            Assert.Equal(4, contexts[1].Event.Count);
+        }
+
+        [Fact]
+        public void Run_EventsWithDifferentHeaderValues_MergesEachValueSeparately() {
+            // Arrange
+            var client = CreateClient();
+            string[] accepts = { "text/html", "application/json", "text/html", "application/json", "text/html" };
+            var contexts = accepts.Select(accept => CreateRequestContext(client, accept)).ToList();
+
+            // Act
+            using (var duplicateCheckerPlugin = new DuplicateCheckerPlugin(TimeSpan.FromSeconds(60))) {
+                foreach (var context in contexts)
+                    duplicateCheckerPlugin.Run(context);
+            }
+
+            // Assert
+            Assert.Equal(new[] { false, false, true, true, true }, contexts.Select(c => c.Cancel));
+            Assert.Equal(2, contexts[2].Event.Count);
+            Assert.Equal(1, contexts[3].Event.Count);
+        }
+
+        [Fact]
+        public void Run_EventsWithDifferentPostData_OnlyMergesIdenticalBodies() {
+            // Arrange
+            var client = CreateClient();
+            string[] bodies = { "{\"id\":1}", "{\"id\":2}", "{\"id\":1}", "{\"id\":3}", "{\"id\":1}" };
+            var contexts = bodies.Select(body => CreateRequestContext(client, "text/html", body)).ToList();
+
+            // Act
+            using (var duplicateCheckerPlugin = new DuplicateCheckerPlugin(TimeSpan.FromSeconds(60))) {
+                foreach (var context in contexts)
+                    duplicateCheckerPlugin.Run(context);
+            }
+
+            // Assert
+            Assert.Equal(new[] { false, false, true, false, true }, contexts.Select(c => c.Cancel));
+            Assert.Equal(2, contexts[2].Event.Count);
+        }
+
+        [Fact]
+        public void Run_IdenticalExceptionsWithArrayData_MergesDuplicates() {
+            // Arrange
+            var client = CreateClient();
+            var errorPlugin = new SimpleErrorPlugin();
+            var contexts = Enumerable.Range(0, 3).Select(_ => {
+                var exception = GetException();
+                exception.Data["ids"] = new[] { 1, 2, 3 };
+                var builder = exception.ToExceptionless(client);
+                return new EventPluginContext(client, builder.Target, builder.PluginContextData);
+            }).ToList();
+
+            // Act
+            using (var duplicateCheckerPlugin = new DuplicateCheckerPlugin(TimeSpan.FromSeconds(60))) {
+                foreach (var context in contexts) {
+                    errorPlugin.Run(context);
+                    duplicateCheckerPlugin.Run(context);
+                }
+            }
+
+            // Assert
+            Assert.Equal(new[] { false, true, true }, contexts.Select(c => c.Cancel));
+            Assert.Equal(2, contexts[1].Event.Count);
+        }
+
+        private static EventPluginContext CreateRequestContext(ExceptionlessClient client, string accept, object postData = null) {
+            var ev = new Event { Type = Event.KnownTypes.Log, Message = "test" };
+            ev.Data[Event.KnownDataKeys.RequestInfo] = new RequestInfo {
+                HttpMethod = postData == null ? "GET" : "POST",
+                Path = "/test",
+                PostData = postData,
+                Headers = new Dictionary<string, string[]> { { "Accept", new[] { accept } } }
+            };
+
+            return new EventPluginContext(client, ev);
         }
     }
 }
