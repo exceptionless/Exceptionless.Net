@@ -30,6 +30,10 @@ namespace Exceptionless {
         /// Adds the given pre-configured <see cref="ExceptionlessClient"/> to the host builder and registers lifecycle hooks.
         /// </summary>
         public static IHostApplicationBuilder AddExceptionless(this IHostApplicationBuilder builder, ExceptionlessClient client) {
+            if (client == null)
+                throw new ArgumentNullException(nameof(client));
+
+            client.Configuration.SetDefaultEnvironment(builder.Environment.EnvironmentName);
             builder.Services.AddExceptionless(client);
             builder.Services.AddExceptionlessLifetimeService();
             return builder;
@@ -91,6 +95,9 @@ namespace Exceptionless {
 
                 configure?.Invoke(client.Configuration);
 
+                var hostEnvironment = sp.GetService<IHostEnvironment>();
+                client.Configuration.SetDefaultEnvironment(hostEnvironment?.EnvironmentName);
+
                 return client;
             });
         }
@@ -110,6 +117,9 @@ namespace Exceptionless {
                     client.Configuration.ReadFromConfiguration(configuration);
 
                 configure?.Invoke(client.Configuration);
+
+                var hostEnvironment = sp.GetService<IHostEnvironment>();
+                client.Configuration.SetDefaultEnvironment(hostEnvironment?.EnvironmentName);
 
                 return client;
             });
