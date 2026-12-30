@@ -1,4 +1,5 @@
-﻿using Exceptionless.Storage;
+﻿using System;
+using Exceptionless.Storage;
 using Xunit;
 
 namespace Exceptionless.Tests.Storage {
@@ -7,6 +8,10 @@ namespace Exceptionless.Tests.Storage {
 
         protected override IObjectStorage GetStorage() {
             return new InMemoryObjectStorage();
+        }
+
+        protected override void SetModified(IObjectStorage storage, string path, DateTime modified) {
+            storage.GetObjectInfo(path).Modified = modified;
         }
 
         [Fact]

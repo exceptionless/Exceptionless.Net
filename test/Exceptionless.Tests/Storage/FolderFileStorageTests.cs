@@ -1,5 +1,9 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 using Exceptionless.Dependency;
 using Exceptionless.Logging;
@@ -19,6 +23,54 @@ namespace Exceptionless.Tests.Storage {
             resolver.Register<IExceptionlessLog, NullExceptionlessLog>();
 
             return new FolderObjectStorage(resolver, "temp");
+        }
+
+        protected override void SetModified(IObjectStorage storage, string path, DateTime modified) {
+            File.SetLastWriteTime(Path.Combine(((FolderObjectStorage)storage).Folder, path), modified);
+        }
+
+        [Fact]
+        public async Task ProcessAsync_WhenPassStartsDuringStaleLockLookup_SendsOldEventsOnce() {
+            // Arrange
+            string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try {
+                var resolver = new DefaultDependencyResolver();
+                resolver.Register<IStorageSerializer, DefaultJsonSerializer>();
+                resolver.Register<IExceptionlessLog, NullExceptionlessLog>();
+                var storage = new LockLookupFolderObjectStorage(resolver, folder);
+                var client = new SlowSubmissionClient();
+                using var queue = CreateQueue(storage, client);
+                EnqueueOldEvents(storage, queue, 8);
+
+                Task slowPass = null;
+                storage.BeforeLockLookup = () => slowPass = queue.ProcessAsync();
+
+                // Act
+                var pass = queue.ProcessAsync();
+                client.CompleteFirstRequest();
+                await Task.WhenAll(pass, slowPass);
+
+                // Assert
+                Assert.Equal(Enumerable.Range(0, 8).Select(i => i.ToString()), client.SentMessages.OrderBy(m => m));
+                Assert.Empty(storage.GetObjectList());
+            } finally {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+
+        private class LockLookupFolderObjectStorage : FolderObjectStorage, IObjectStorage {
+            private Action _beforeLockLookup;
+
+            public LockLookupFolderObjectStorage(IDependencyResolver resolver, string folder) : base(resolver, folder) { }
+
+            public Action BeforeLockLookup { set { _beforeLockLookup = value; } }
+
+            IEnumerable<ObjectInfo> IObjectStorage.GetObjectList(string searchPattern, int? limit, DateTime? maxCreatedDate) {
+                if (searchPattern != null && searchPattern.EndsWith(".x"))
+                    Interlocked.Exchange(ref _beforeLockLookup, null)?.Invoke();
+
+                return GetObjectList(searchPattern, limit, maxCreatedDate);
+            }
         }
 
         [Fact]
