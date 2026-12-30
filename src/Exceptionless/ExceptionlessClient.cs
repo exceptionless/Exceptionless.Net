@@ -129,27 +129,31 @@ namespace Exceptionless {
         /// <summary>
         /// Start processing the queue asynchronously.
         /// </summary>
-        public Task ProcessQueueAsync() {
+        public async Task ProcessQueueAsync() {
             if (!Configuration.Enabled) {
                 _log.Value.Info(typeof(ExceptionlessClient), "Configuration is disabled. The queue will not be processed.");
-                return Task.FromResult(0);
+                return;
             }
 
             if (!Configuration.IsValid) {
                 _log.Value.FormattedInfo(typeof(ExceptionlessClient), "Configuration is invalid: {0}. The queue will not be processed.", String.Join(", ", Configuration.Validate().Messages));
-                return Task.FromResult(0);
+                return;
             }
 
             if (!Configuration.IsLocked) {
                 Configuration.LockConfig();
                 if (!Configuration.IsValid) {
                     _log.Value.FormattedError(typeof(ExceptionlessClient), "Disabling client due to invalid configuration: {0}", String.Join(", ", Configuration.Validate().Messages));
-                    return Task.FromResult(0);
+                    return;
                 }
             }
 
             _log.Value.Info(typeof(ExceptionlessClient), "Processing event queue");
-            return _queue.Value.ProcessAsync();
+            try {
+                await _queue.Value.ProcessAsync().ConfigureAwait(false);
+            } catch (Exception ex) {
+                _log.Value.FormattedError(typeof(ExceptionlessClient), ex, "An error occurred while processing the queue: {0}", ex.Message);
+            }
         }
 
         /// <summary>
@@ -182,6 +186,14 @@ namespace Exceptionless {
                 }
             }
 
+            try {
+                RunPluginsAndEnqueue(ev, pluginContextData);
+            } catch (Exception ex) {
+                _log.Value.FormattedError(typeof(ExceptionlessClient), ex, "An error occurred while submitting the event: {0}", ex.Message);
+            }
+        }
+
+        private void RunPluginsAndEnqueue(Event ev, ContextData pluginContextData) {
             var context = new EventPluginContext(this, ev, pluginContextData);
             EventPluginManager.Run(context);
             if (context.Cancel) {
@@ -226,7 +238,12 @@ namespace Exceptionless {
         /// </summary>
         /// <returns>The event client id.</returns>
         public string GetLastReferenceId() {
-            return _lastReferenceIdManager.Value.GetLast();
+            try {
+                return _lastReferenceIdManager.Value.GetLast();
+            } catch (Exception ex) {
+                _log.Value.FormattedError(typeof(ExceptionlessClient), ex, "An error occurred while getting the last reference id: {0}", ex.Message);
+                return null;
+            }
         }
 
         /// <summary>

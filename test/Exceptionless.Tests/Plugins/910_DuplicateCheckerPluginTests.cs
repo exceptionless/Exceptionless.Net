@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using Exceptionless.Plugins;
 using Exceptionless.Plugins.Default;
 using Exceptionless.Models;
+using Exceptionless.Dependency;
+using Exceptionless.Queue;
 using Exceptionless.Tests.Utility;
 using Xunit;
 using Exceptionless.Json;
@@ -41,6 +43,22 @@ namespace Exceptionless.Tests.Plugins {
             }
 
             Assert.Equal(9, mergedContext.Event.Count.GetValueOrDefault());
+        }
+
+        [Fact]
+        public void Dispose_WhenQueueCannotBeCreated_DoesNotThrow() {
+            // Arrange
+            using var client = CreateClient(c => c.Resolver.Register(typeof(IEventQueue), () => throw new InvalidOperationException()));
+            var plugin = new DuplicateCheckerPlugin(TimeSpan.FromMinutes(1));
+            var ev = new Event { Message = "Test" };
+            plugin.Run(new EventPluginContext(client, ev));
+            plugin.Run(new EventPluginContext(client, ev));
+
+            // Act
+            plugin.Dispose();
+
+            // Assert
+            Assert.Equal(1, ev.Count);
         }
 
         [Fact]

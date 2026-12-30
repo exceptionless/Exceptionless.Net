@@ -49,6 +49,7 @@
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="test/Exceptionless.MessagePack.Tests/Exceptionless.MessagePack.Tests.csproj" />
+    <Project Path="test/Exceptionless.NativeAotTest/Exceptionless.NativeAotTest.csproj" />
     <Project Path="test/Exceptionless.TestHarness/Exceptionless.TestHarness.csproj" />
     <Project Path="test/Exceptionless.Tests/Exceptionless.Tests.csproj" />
   </Folder>

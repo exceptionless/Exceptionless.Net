@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics.CodeAnalysis;
 using Exceptionless.Logging;
 using Exceptionless.Queue;
 using Exceptionless.Serializer;
@@ -33,7 +34,7 @@ namespace Exceptionless.Dependency {
             return resolver.Resolve(type);
         }
 
-        public static TService Resolve<TService>(this IDependencyResolver resolver, TService defaultImplementation = null) where TService : class {
+        public static TService Resolve<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TService>(this IDependencyResolver resolver, TService defaultImplementation = null) where TService : class {
             if (resolver == null)
                 throw new ArgumentNullException(nameof(resolver));
             
@@ -48,14 +49,14 @@ namespace Exceptionless.Dependency {
             resolver.Register(typeof(TService), () => implementation);
         }
 
-        public static void Register<TService>(this IDependencyResolver resolver) {
+        public static void Register<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TService>(this IDependencyResolver resolver) {
             if (resolver == null)
                 throw new ArgumentNullException(nameof(resolver));
 
             resolver.Register(typeof(TService), typeof(TService));
         }
 
-        public static void Register<TService, TImplementation>(this IDependencyResolver resolver) where TImplementation : TService {
+        public static void Register<TService, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TImplementation>(this IDependencyResolver resolver) where TImplementation : TService {
             if (resolver == null)
                 throw new ArgumentNullException(nameof(resolver));
 
@@ -63,7 +64,15 @@ namespace Exceptionless.Dependency {
         }
 
         public static IExceptionlessLog GetLog(this IDependencyResolver resolver) {
-            return resolver.Resolve<IExceptionlessLog>() ?? resolver.Resolve<NullExceptionlessLog>();
+            if (resolver == null)
+                throw new ArgumentNullException(nameof(resolver));
+
+            try {
+                return resolver.Resolve<IExceptionlessLog>() ?? resolver.Resolve<NullExceptionlessLog>();
+            } catch (Exception) {
+                // Errors are reported through the log, so a log that can't be created must not raise another one in the host app.
+                return new NullExceptionlessLog();
+            }
         }
 
         public static IJsonSerializer GetJsonSerializer(this IDependencyResolver resolver) {

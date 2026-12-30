@@ -58,9 +58,9 @@ namespace Exceptionless {
             error.PopulateStackTrace(moduleAssemblies, exception, log);
 
             try {
-                PropertyInfo info = type.GetProperty("HResult", BindingFlags.Public | BindingFlags.Instance);
-                if (info is not null)
-                    error.Code = info.GetValue(exception, null).ToString();
+                // An exception can hide HResult with its own property. Trimming can remove the property, so fall back to the base value.
+                PropertyInfo info = type.GetProperty(nameof(Exception.HResult), BindingFlags.Public | BindingFlags.Instance);
+                error.Code = info is not null ? info.GetValue(exception, null).ToString() : exception.HResult.ToString();
             } catch (Exception ex) {
                 log.Error(typeof(ExceptionlessClient), ex, $"Error populating HResult Code: {ex.Message}");
             }
@@ -189,7 +189,7 @@ namespace Exceptionless {
             }
 
             if (frames is null || frames.Length is 0) {
-                log.Debug(typeof(ExceptionlessClient), $"Error {error.Message} contained no stack frames");
+                error.PopulateStackTraceFromText(exception, log);
                 return;
             }
 
@@ -217,6 +217,21 @@ namespace Exceptionless {
 
                 error.StackTrace.Add(stackFrame);
             }
+        }
+
+        /// <summary>
+        /// Native AOT frames have no method metadata, but the runtime still writes their names to the text of the stack trace.
+        /// </summary>
+        private static void PopulateStackTraceFromText(this Error error, Exception exception, IExceptionlessLog log) {
+            try {
+                foreach (var frame in StackTraceParser.Parse(exception.StackTrace))
+                    error.StackTrace.Add(frame);
+            } catch (Exception ex) {
+                log.Error(typeof(ExceptionlessClient), ex, $"Error parsing stack trace: {ex.Message}");
+            }
+
+            if (error.StackTrace.Count is 0)
+                log.Debug(typeof(ExceptionlessClient), $"Error {error.Message} contained no stack frames");
         }
 
         private static void PopulateMethod(this Method method, List<Assembly> moduleAssemblies, MethodBase methodBase) {

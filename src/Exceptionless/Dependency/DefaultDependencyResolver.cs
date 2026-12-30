@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics.CodeAnalysis;
 using TinyIoC;
 
 namespace Exceptionless.Dependency {
@@ -12,7 +13,7 @@ namespace Exceptionless.Dependency {
             return _container.Resolve(serviceType);
         }
 
-        public void Register(Type serviceType, Type concreteType) {
+        public void Register(Type serviceType, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type concreteType) {
             _container.Register(serviceType, concreteType);
         }
 

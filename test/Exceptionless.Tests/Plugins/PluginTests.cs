@@ -30,6 +30,21 @@ namespace Exceptionless.Tests.Plugins {
         }
 
         [Fact]
+        public void Run_WhenPluginFactoryThrows_RunsRemainingPlugins() {
+            // Arrange
+            using var client = CreateClient();
+            bool wasRun = false;
+            client.Configuration.AddPlugin("broken", 1, config => throw new InvalidOperationException());
+            client.Configuration.AddPlugin("working", 2, ctx => wasRun = true);
+
+            // Act
+            EventPluginManager.Run(new EventPluginContext(client, new Event()));
+
+            // Assert
+            Assert.True(wasRun);
+        }
+
+        [Fact]
         public void CanCancel() {
             var client = CreateClient();
             foreach (var plugin in client.Configuration.Plugins)

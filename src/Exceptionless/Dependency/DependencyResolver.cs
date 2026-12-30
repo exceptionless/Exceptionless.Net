@@ -38,13 +38,14 @@ namespace Exceptionless.Dependency {
             var storageSerializer = new Lazy<IStorageSerializer>(() => resolver.Resolve<DefaultJsonSerializer>());
             resolver.Register(typeof(IStorageSerializer), () => storageSerializer.Value);
 
-            var eventQueue = new Lazy<IEventQueue>(() => resolver.Resolve<DefaultEventQueue>());
+            // GetLog falls back when a custom log can't be created, so events are still sent.
+            var eventQueue = new Lazy<IEventQueue>(() => new DefaultEventQueue(resolver.Resolve<ExceptionlessConfiguration>(), resolver.GetLog(), resolver.GetSubmissionClient(), resolver.GetFileStorage(), resolver.GetJsonSerializer()));
             resolver.Register(typeof(IEventQueue), () => eventQueue.Value);
 
             var submissionClient = new Lazy<ISubmissionClient>(() => resolver.Resolve<DefaultSubmissionClient>());
             resolver.Register(typeof(ISubmissionClient), () => submissionClient.Value);
 
-            var environmentInfoCollector = new Lazy<IEnvironmentInfoCollector>(() => resolver.Resolve<DefaultEnvironmentInfoCollector>());
+            var environmentInfoCollector = new Lazy<IEnvironmentInfoCollector>(() => new DefaultEnvironmentInfoCollector(resolver.Resolve<ExceptionlessConfiguration>(), resolver.GetLog()));
             resolver.Register(typeof(IEnvironmentInfoCollector), () => environmentInfoCollector.Value);
 
             var lastClientIdManager = new Lazy<ILastReferenceIdManager>(() => resolver.Resolve<DefaultLastReferenceIdManager>());
