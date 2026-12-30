@@ -10,7 +10,11 @@ namespace Exceptionless.Extensions {
         private static readonly object _lockObject = new object();
 
         public static void Enqueue(this IObjectStorage storage, string queueName, Event ev) {
-            storage.SaveObject(Path.Combine(queueName, "q", Guid.NewGuid().ToString("N") + ".0.json"), ev);
+            string path = Path.Combine(queueName, "q", Guid.NewGuid().ToString("N") + ".0.json");
+            if (storage is FolderObjectStorage folderStorage && storage.GetType() == typeof(FolderObjectStorage))
+                folderStorage.SaveNewQueueObject(path, ev);
+            else
+                storage.SaveObject(path, ev);
         }
 
         public static void CleanupQueueFiles(this IObjectStorage storage, string queueName, TimeSpan? maxAge = null, int? maxAttempts = null) {
